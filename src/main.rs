@@ -100,13 +100,15 @@ fn show_help() -> Result<(), ThumbnailerError> {
 
     println!(
         "{NAME} v{VERSION}\n\
-         Usage: {NAME} [OPTIONS] <INPUT_FILE> [OUTPUT_FILE]\n\n\
+         Usage: {NAME} -i <INPUT_FILE> [OPTIONS]\n\n\
          Options:\n  \
-           -s <SIZE>      Target square thumbnail size in pixels (max {MAX_THUMBNAIL_SIZE})\n  \
-           --small        Extract the 24x24 small icon instead of 48x48 (3DS only)\n  \
-           -n             Dry run (extract icon without saving)\n  \
-           -h, --help     Show this help message\n  \
-           -V, --version  Show version information"
+           -i, --input <FILE>   Input ROM or homebrew file\n  \
+           -o, --output <FILE>  Output PNG file\n  \
+           -s, --size <SIZE>    Target square thumbnail size in pixels (max {MAX_THUMBNAIL_SIZE})\n  \
+               --small          Extract the 24x24 small icon instead of 48x48 (3DS only)\n  \
+           -n, --dry-run        Dry run (extract icon without saving)\n  \
+           -h, --help           Show this help message\n  \
+           -V, --version        Show version information"
     );
     Ok(())
 }
