@@ -6,10 +6,11 @@ mod utils;
 
 use std::fs::File;
 use std::io::{ErrorKind, Read};
+use std::path::Path;
 use std::process::ExitCode;
 
 use image::{
-    RgbaImage,
+    ImageFormat, RgbImage, RgbaImage,
     imageops::{self, FilterType},
 };
 use pico_args::Arguments;
@@ -20,6 +21,59 @@ use crate::utils::{RomFormat, get_rom_format};
 
 use crate::n3ds::structures::{SMDH_SMALL_ICON_DIMENSION, SMDHIcon, SMDHIconSize};
 use crate::nds::extract_nds_banner;
+
+enum IconImage {
+    Rgb(RgbImage),
+    Rgba(RgbaImage),
+}
+
+impl IconImage {
+    fn width(&self) -> u32 {
+        match self {
+            Self::Rgb(img) => img.width(),
+            Self::Rgba(img) => img.width(),
+        }
+    }
+
+    fn resize(self, target_size: Option<u32>, format: RomFormat) -> Self {
+        let Some(size) = target_size else {
+            return self;
+        };
+
+        let width = self.width(); // Icons are always square (24x24, 32x32, or 48x48)
+        if size == width || size == 0 {
+            return self;
+        }
+
+        // MRC: Please excuse the use of AI here, previously I was always using Lanczos3 when resizing the icons
+        // Since it didn't turn out as good and since it may have been using too musch CPU for not enough benefit,
+        // I asked Gemini to determine the best way to resize the game icons by making the best usage of the available filters
+        // Assume this would be better than anything I could so myself even if the AI output is flawed
+        let filter = match (format, size) {
+            // NDS is 32x32 pixel art with 1-bit alpha: always use Nearest on integer multiples (64, 128, 256)
+            (RomFormat::Nds, s) if s > width && s % width == 0 => FilterType::Nearest,
+            // Any format at exact 2x size (e.g., 24->48, 32->64, or 48->96): Nearest keeps crisp edges
+            (_, s) if s == width * 2 => FilterType::Nearest,
+            // Small non-integer scale (up to 2x) or downscaling: simple bilinear filter
+            (_, s) if s <= width * 2 => FilterType::Triangle,
+            // Large scale (> 2x, e.g., 48->128 or 48->256): Bicubic preserves quality without Lanczos ringing
+            _ => FilterType::CatmullRom,
+        };
+
+        match self {
+            Self::Rgb(img) => Self::Rgb(imageops::resize(&img, size, size, filter)),
+            Self::Rgba(img) => Self::Rgba(imageops::resize(&img, size, size, filter)),
+        }
+    }
+
+    fn save_png(&self, output: &Path) -> Result<(), ThumbnailerError> {
+        match self {
+            Self::Rgb(img) => img.save_with_format(output, ImageFormat::Png)?,
+            Self::Rgba(img) => img.save_with_format(output, ImageFormat::Png)?,
+        }
+        Ok(())
+    }
+}
 
 fn main() -> ExitCode {
     let args = Arguments::from_env();
@@ -65,34 +119,6 @@ fn show_version() -> Result<(), ThumbnailerError> {
     Ok(())
 }
 
-// MRC: Please excuse the use of AI here, previously I was always using Lanczos3 when resizing the icons
-// Since it didn't turn out as good and since it may have been using too musch CPU for not enough benefit,
-// I asked Gemini to determine the best way to resize the game icons by making the best usage of the available filters
-// Assume this would be better than anything I could so myself even if the AI output is flawed
-fn resize_icon(img: RgbaImage, target_size: Option<u32>, format: RomFormat) -> RgbaImage {
-    let Some(size) = target_size else {
-        return img;
-    };
-
-    let width = img.width(); // Icons are always square (24x24, 32x32, or 48x48)
-    if size == width || size == 0 {
-        return img;
-    }
-
-    let filter = match (format, size) {
-        // NDS is 32x32 pixel art with 1-bit alpha: always use Nearest on integer multiples (64, 128, 256)
-        (RomFormat::Nds, s) if s > width && s % width == 0 => FilterType::Nearest,
-        // Any format at exact 2x size (e.g., 24->48, 32->64, or 48->96): Nearest keeps crisp edges
-        (_, s) if s == width * 2 => FilterType::Nearest,
-        // Small non-integer scale (up to 2x) or downscaling: simple bilinear filter
-        (_, s) if s <= width * 2 => FilterType::Triangle,
-        // Large scale (> 2x, e.g., 48->128 or 48->256): Bicubic preserves quality without Lanczos ringing
-        _ => FilterType::CatmullRom,
-    };
-
-    imageops::resize(&img, size, size, filter)
-}
-
 fn generate_thumbnail(file_params: ThumbnailerFileParams) -> Result<(), ThumbnailerError> {
     if file_params.is_dry_run {
         eprintln!("Dry run mode, extracted icon will not be saved to a file!");
@@ -120,18 +146,22 @@ fn generate_thumbnail(file_params: ThumbnailerFileParams) -> Result<(), Thumbnai
     };
 
     let img = match rom_format {
-        RomFormat::Nds => extract_nds_banner(&mut input, &header_bytes)?.icon,
-        RomFormat::N3dsCia => SMDHIcon::from_cia(&mut input, &header_bytes, n3ds_icon_size)?.icon,
-        RomFormat::N3dsSmdh => {
-            SMDHIcon::from_smdh_with_header(&mut input, &header_bytes, n3ds_icon_size)?.icon
+        RomFormat::Nds => IconImage::Rgba(extract_nds_banner(&mut input, &header_bytes)?.icon),
+        RomFormat::N3dsCia => {
+            IconImage::Rgb(SMDHIcon::from_cia(&mut input, &header_bytes, n3ds_icon_size)?.icon)
         }
+        RomFormat::N3dsSmdh => IconImage::Rgb(
+            SMDHIcon::from_smdh_with_header(&mut input, &header_bytes, n3ds_icon_size)?.icon,
+        ),
         RomFormat::N3ds3dsx => {
-            SMDHIcon::from_n3dsx(&mut input, &header_bytes, n3ds_icon_size)?.icon
+            IconImage::Rgb(SMDHIcon::from_n3dsx(&mut input, &header_bytes, n3ds_icon_size)?.icon)
         }
-        RomFormat::N3dsCxi => {
-            SMDHIcon::from_cxi_with_header(&mut input, &header_bytes, n3ds_icon_size)?.icon
+        RomFormat::N3dsCxi => IconImage::Rgb(
+            SMDHIcon::from_cxi_with_header(&mut input, &header_bytes, n3ds_icon_size)?.icon,
+        ),
+        RomFormat::N3dsCci => {
+            IconImage::Rgb(SMDHIcon::from_cci(&mut input, &header_bytes, n3ds_icon_size)?.icon)
         }
-        RomFormat::N3dsCci => SMDHIcon::from_cci(&mut input, &header_bytes, n3ds_icon_size)?.icon,
     };
 
     // Whether to skip saving file
@@ -143,7 +173,6 @@ fn generate_thumbnail(file_params: ThumbnailerFileParams) -> Result<(), Thumbnai
         return Ok(());
     };
 
-    let img = resize_icon(img, file_params.size, rom_format);
-    img.save_with_format(output, image::ImageFormat::Png)?;
-    Ok(())
+    let img = img.resize(file_params.size, rom_format);
+    img.save_png(output)
 }

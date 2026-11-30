@@ -2,7 +2,7 @@ mod cci;
 mod cia;
 mod cxi;
 
-use image::{ImageBuffer, Rgba, RgbaImage};
+use image::RgbImage;
 use std::io::{Read, Seek, SeekFrom};
 
 use crate::n3ds::errors::N3DSParsingError;
@@ -66,17 +66,14 @@ impl SMDHIconSize {
 
 #[derive(Debug)]
 pub struct SMDHIcon {
-    pub icon: ImageBuffer<Rgba<u8>, Vec<u8>>,
+    pub icon: RgbImage,
 }
 
 impl SMDHIcon {
-    fn generate_icon_from_bytes(
-        icon_bytes: &[u8],
-        icon_dimension: u32,
-    ) -> ImageBuffer<Rgba<u8>, Vec<u8>> {
+    fn generate_icon_from_bytes(icon_bytes: &[u8], icon_dimension: u32) -> RgbImage {
         /*
          * 3DS icons are 24x24 (small) or 48x48 (large) px and divided into 8x8 tiles
-         * according to Morton order. Each pixel is RGB565 (16bpp).
+         * according to Morton order. Each pixel is opaque RGB565 (16bpp).
          */
 
         debug_assert!(icon_dimension.is_multiple_of(8));
@@ -85,9 +82,9 @@ impl SMDHIcon {
             (icon_dimension as usize) * (icon_dimension as usize) * 2
         );
 
-        let mut img = RgbaImage::new(icon_dimension, icon_dimension);
         let dim = icon_dimension as usize;
         let tiles_per_row = dim >> 3;
+        let mut buf = vec![0u8; dim * dim * 3];
 
         /*
          * Due to the Morton order, the code for the coordinates of the pixels is oxided from
@@ -95,25 +92,26 @@ impl SMDHIcon {
          * Many thanks to ihaveamac from the Nintendo Homebrew Discord for the help
          */
 
+        let mut dst = 0;
         for y in 0..dim {
+            let tile_y_row = (y >> 3) * tiles_per_row;
+            let y_bits = ((y & 1) << 1) | ((y & 2) << 2) | ((y & 4) << 3);
             for x in 0..dim {
-                let morton_index = (((y >> 3) * tiles_per_row + (x >> 3)) << 6)
-                    + ((x & 1)
-                        | ((y & 1) << 1)
-                        | ((x & 2) << 1)
-                        | ((y & 2) << 2)
-                        | ((x & 4) << 2)
-                        | ((y & 4) << 3));
+                let morton_index = ((tile_y_row + (x >> 3)) << 6)
+                    + ((x & 1) | ((x & 2) << 1) | ((x & 4) << 2) | y_bits);
 
                 let byte_offset = morton_index * 2;
                 let raw_pixel = [icon_bytes[byte_offset], icon_bytes[byte_offset + 1]];
                 let pixel = Rgb888::from(Rgb565::from(raw_pixel));
 
-                img.put_pixel(x as u32, y as u32, Rgba([pixel.r, pixel.g, pixel.b, 0xFF]));
+                buf[dst] = pixel.r;
+                buf[dst + 1] = pixel.g;
+                buf[dst + 2] = pixel.b;
+                dst += 3;
             }
         }
 
-        img
+        RgbImage::from_raw(icon_dimension, icon_dimension, buf).unwrap()
     }
 
     fn read_icon_from_stream<T: Read>(

@@ -4,7 +4,7 @@ mod structures;
 use crate::utils::rgb888::{Bgr555, Rgb888};
 
 use self::errors::NDSParsingError;
-use image::{ImageBuffer, Rgba, RgbaImage};
+use image::RgbaImage;
 use std::io::{Read, Seek, SeekFrom};
 use structures::{NDSBannerDetails, NDSIconVersion, PaletteColor};
 
@@ -67,10 +67,7 @@ fn extract_palette_colors(palette_raw: &[u8; 0x20]) -> [PaletteColor; 16] {
     palette_colors
 }
 
-fn generate_nds_icon(
-    logo_data: &[u8; 0x200],
-    palette: &[PaletteColor],
-) -> ImageBuffer<Rgba<u8>, Vec<u8>> {
+fn generate_nds_icon(logo_data: &[u8; 0x200], palette: &[PaletteColor; 16]) -> RgbaImage {
     /*
      * The NDS icon is 32x32 px divided into 8x8 tiles
      * Each byte in the logo data represents the color data for 2 pixels:
@@ -83,28 +80,23 @@ fn generate_nds_icon(
      * https://gitlab.gnome.org/GNOME/gnome-nds-thumbnailer/-/blob/master/gnome-nds-thumbnailer.c?ref_type=heads#L73
      */
 
-    let mut img = RgbaImage::new(32, 32);
+    const NDS_ICON_DIM: usize = 32;
+    let mut buf = vec![0u8; NDS_ICON_DIM * NDS_ICON_DIM * 4];
 
     let mut pos = 0;
     for j in 0..4 {
         for i in 0..4 {
             for y in 0..8 {
+                let row_offset = (y + 8 * j) * NDS_ICON_DIM + 8 * i;
                 for x in 0..4 {
-                    let lower_index = usize::from(logo_data[pos] & 0x0F);
-                    let lower = &palette[lower_index];
-                    img.put_pixel(
-                        x * 2 + 8 * i,
-                        y + 8 * j,
-                        Rgba([lower.r, lower.g, lower.b, lower.a]),
-                    );
+                    let byte = logo_data[pos];
+                    let lower = &palette[usize::from(byte & 0x0F)];
+                    let upper = &palette[usize::from(byte >> 4)];
 
-                    let upper_index = usize::from((logo_data[pos] & 0xF0) >> 4);
-                    let upper = &palette[upper_index];
-                    img.put_pixel(
-                        x * 2 + 1 + 8 * i,
-                        y + 8 * j,
-                        Rgba([upper.r, upper.g, upper.b, upper.a]),
-                    );
+                    let dst = (row_offset + x * 2) * 4;
+                    buf[dst..dst + 8].copy_from_slice(&[
+                        lower.r, lower.g, lower.b, lower.a, upper.r, upper.g, upper.b, upper.a,
+                    ]);
 
                     pos += 1;
                 }
@@ -112,5 +104,5 @@ fn generate_nds_icon(
         }
     }
 
-    img
+    RgbaImage::from_raw(NDS_ICON_DIM as u32, NDS_ICON_DIM as u32, buf).unwrap()
 }
