@@ -5,21 +5,21 @@ mod nds;
 mod utils;
 
 use std::fs::File;
-use std::io::{Read, Seek};
+use std::io::Read;
 use std::process::ExitCode;
 
-use pico_args::Arguments;
 use image::{
-    imageops::{self, FilterType},
     RgbaImage,
+    imageops::{self, FilterType},
 };
+use pico_args::Arguments;
 
 use crate::args::{ThumbnailerCommand, ThumbnailerFileParams};
 use crate::error::ThumbnailerError;
 use crate::utils::{RomFormat, get_rom_format};
 
-use crate::nds::extract_nds_banner;
 use crate::n3ds::structures::SMDHIcon;
+use crate::nds::extract_nds_banner;
 
 fn main() -> ExitCode {
     let mut args = Arguments::from_env();
@@ -82,34 +82,20 @@ fn generate_thumbnail(file_params: ThumbnailerFileParams) -> Result<(), Thumbnai
 
     let path = file_params.input_file.as_path();
 
-    /* There are currently two supported file types:
-     * .nds roms, indicated by the application/x-nintendo-ds-rom mime type
-     * and .cia files, indicated by the application/x-ctr-cia mime type
-     *
-     * Note that application/x-ctr-cia is the same mime type used by Citra
-     * and might not be defined on the user system
-     * Therefore .cia support might require shipping .cia mime type support
-     */
-
-    // You might want to check https://github.com/citra-emu/citra/blob/master/dist/citra.xml
-    // for the Nintendo 3DS-related mime types as defined by the Citra emulator
-
     let mut input = File::open(path)?;
 
     let mut header_bytes = [0u8; 512];
     input.read_exact(&mut header_bytes)?;
 
-    input.rewind()?;
-
     let rom_format = get_rom_format(path, &header_bytes)?;
 
     let img = match rom_format {
-        RomFormat::Nds => extract_nds_banner(&mut input)?.icon,
-        RomFormat::N3dsCia => SMDHIcon::from_cia(&mut input)?.large_icon,
-        RomFormat::N3dsSmdh => SMDHIcon::from_smdh(&mut input)?.large_icon,
-        RomFormat::N3ds3dsx => SMDHIcon::from_n3dsx(&mut input)?.large_icon,
-        RomFormat::N3dsCxi => SMDHIcon::from_cxi(&mut input)?.large_icon,
-        RomFormat::N3dsCci => SMDHIcon::from_cci(&mut input)?.large_icon,
+        RomFormat::Nds => extract_nds_banner(&mut input, &header_bytes)?.icon,
+        RomFormat::N3dsCia => SMDHIcon::from_cia(&mut input, &header_bytes)?.large_icon,
+        RomFormat::N3dsSmdh => SMDHIcon::from_smdh_with_header(&mut input, &header_bytes)?.large_icon,
+        RomFormat::N3ds3dsx => SMDHIcon::from_n3dsx(&mut input, &header_bytes)?.large_icon,
+        RomFormat::N3dsCxi => SMDHIcon::from_cxi_with_header(&mut input, &header_bytes)?.large_icon,
+        RomFormat::N3dsCci => SMDHIcon::from_cci(&mut input, &header_bytes)?.large_icon,
     };
 
     // Whether to skip saving file

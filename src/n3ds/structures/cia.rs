@@ -84,35 +84,32 @@ impl CIATitleMetadata {
         const CONTENT_CHUNK_RECORDS_OFFSET: u64 = 0x9C4;
         const CONTENT_CHUNK_RECORD_SIZE: usize = 0x30;
 
-        let tmd_start_pos = f.stream_position()?;
-
         let mut signature_type = [0u8; 4];
         f.read_exact(&mut signature_type)?;
         let signature_type = u32::from_be_bytes(signature_type);
         let signature_type = CIASignatureType::try_from(signature_type)?;
 
-        let signature_full_size: u64 = (signature_type.size() + signature_type.padding_size())
-            .try_into()
-            .unwrap();
-        let header_position = tmd_start_pos + signature_full_size;
+        // Cursor is now right after the 4-byte signature_type field; skip signature + padding + header fields before content_count.
+        let signature_body_size = (signature_type.size() + signature_type.padding_size()) as u64;
+        let skip_to_content_count =
+            i64::try_from(signature_body_size + TITLE_METADATA_HEADER_CONTENT_COUNT_OFFSET)
+                .unwrap();
+        f.seek(SeekFrom::Current(skip_to_content_count))?;
 
-        f.seek(SeekFrom::Start(
-            header_position + TITLE_METADATA_HEADER_CONTENT_COUNT_OFFSET,
-        ))?;
         let mut content_count = [0u8; 2];
         f.read_exact(&mut content_count)?;
         let content_count = u16::from_be_bytes(content_count);
 
-        f.seek(SeekFrom::Start(
-            header_position + CONTENT_CHUNK_RECORDS_OFFSET,
-        ))?;
+        const SKIP_TO_CHUNK_RECORDS: i64 =
+            (CONTENT_CHUNK_RECORDS_OFFSET - TITLE_METADATA_HEADER_CONTENT_COUNT_OFFSET - 2) as i64;
+        f.seek(SeekFrom::Current(SKIP_TO_CHUNK_RECORDS))?;
 
-        let content_chunk_records = (0..content_count)
-            .map(|_| {
-                let mut content_chunk_record = [0u8; CONTENT_CHUNK_RECORD_SIZE];
-                f.read_exact(&mut content_chunk_record)?;
-                Ok(CIAContentChunkRecord::from_bytes(&content_chunk_record)?)
-            })
+        let mut chunk_bytes = vec![0u8; usize::from(content_count) * CONTENT_CHUNK_RECORD_SIZE];
+        f.read_exact(&mut chunk_bytes)?;
+
+        let content_chunk_records = chunk_bytes
+            .chunks_exact(CONTENT_CHUNK_RECORD_SIZE)
+            .map(|chunk| Ok(CIAContentChunkRecord::from_bytes(chunk.try_into().unwrap())?))
             .collect::<Result<Vec<_>, N3DSParsingError>>()?;
 
         Ok(CIATitleMetadata {
@@ -197,77 +194,51 @@ impl CIAContentChunkRecord {
 }
 
 impl SMDHIcon {
-    pub fn from_cia<T: Read + Seek>(f: &mut T) -> Result<Self, N3DSParsingError> {
+    pub fn from_cia<T: Read + Seek>(
+        f: &mut T,
+        header: &[u8; 512],
+    ) -> Result<Self, N3DSParsingError> {
         /*
          * The meta section isn't in a fixed place and is located after a bunch of sections whose
          * size can vary, therefore it's needed to at the very last fetch the other sizes and
          * take the padding into account
          */
 
-        const CIA_HEADER_CERTIFICATE_CHAIN_SIZE_OFFSET: u64 = 0x08;
-        const CIA_HEADER_SIZE: u64 = 0x2040;
         const CIA_PADDING_SIZE: u64 = 0x40;
+        const CIA_META_SMDH_OFFSET: u64 = 0x400;
 
-        f.seek(SeekFrom::Start(CIA_HEADER_CERTIFICATE_CHAIN_SIZE_OFFSET))?;
-        let mut certificate_chain_size = [0u8; 4];
-        f.read_exact(&mut certificate_chain_size)?;
-        let certificate_chain_size: u64 = u32::from_le_bytes(certificate_chain_size).into();
-
-        let mut ticket_size = [0u8; 4];
-        f.read_exact(&mut ticket_size)?;
-        let ticket_size: u64 = u32::from_le_bytes(ticket_size).into();
-
-        let mut tmd_size = [0u8; 4];
-        f.read_exact(&mut tmd_size)?;
-        let tmd_size: u64 = u32::from_le_bytes(tmd_size).into();
-
-        let mut meta_size = [0u8; 4];
-        f.read_exact(&mut meta_size)?;
-        let meta_size = u32::from_le_bytes(meta_size);
+        let archive_header_size: u64 = u32::from_le_bytes(header[0x00..0x04].try_into().unwrap()).into();
+        let certificate_chain_size: u64 = u32::from_le_bytes(header[0x08..0x0C].try_into().unwrap()).into();
+        let ticket_size: u64 = u32::from_le_bytes(header[0x0C..0x10].try_into().unwrap()).into();
+        let tmd_size: u64 = u32::from_le_bytes(header[0x10..0x14].try_into().unwrap()).into();
+        let meta_size = u32::from_le_bytes(header[0x14..0x18].try_into().unwrap());
         let meta_size = CIAMetaSize::try_from(meta_size)?;
+        let content_size = u64::from_le_bytes(header[0x18..0x20].try_into().unwrap());
 
-        let mut content_size = [0u8; 8];
-        f.read_exact(&mut content_size)?;
-        let content_size: u64 = u64::from_le_bytes(content_size);
-
+        let header_size_with_padding = archive_header_size.next_multiple_of(CIA_PADDING_SIZE);
         let certificate_chain_size_with_padding =
             certificate_chain_size.next_multiple_of(CIA_PADDING_SIZE);
         let ticket_size_with_padding = ticket_size.next_multiple_of(CIA_PADDING_SIZE);
         let tmd_size_with_padding = tmd_size.next_multiple_of(CIA_PADDING_SIZE);
         let content_size_with_padding = content_size.next_multiple_of(CIA_PADDING_SIZE);
 
-        if meta_size == CIAMetaSize::Present {
-            let offset_meta: u64 = CIA_HEADER_SIZE
-                + certificate_chain_size_with_padding
-                + ticket_size_with_padding
-                + tmd_size_with_padding
-                + content_size_with_padding;
+        let offset_tmd: u64 =
+            header_size_with_padding + certificate_chain_size_with_padding + ticket_size_with_padding;
+        let offset_content: u64 = offset_tmd + tmd_size_with_padding;
 
-            f.seek(SeekFrom::Start(offset_meta))?;
-            return Self::from_cia_meta(f);
+        if meta_size == CIAMetaSize::Present {
+            let offset_meta_smdh: u64 =
+                offset_content + content_size_with_padding + CIA_META_SMDH_OFFSET;
+
+            f.seek(SeekFrom::Start(offset_meta_smdh))?;
+            return Self::from_smdh(f);
         }
         eprintln!("CIA Meta section not present, attempting CIA's CXI..");
 
-        let offset_tmd: u64 =
-            CIA_HEADER_SIZE + certificate_chain_size_with_padding + ticket_size_with_padding;
         f.seek(SeekFrom::Start(offset_tmd))?;
-
-        let offset_content: u64 = CIA_HEADER_SIZE
-            + certificate_chain_size_with_padding
-            + ticket_size_with_padding
-            + tmd_size_with_padding;
-
         Self::from_cia_tmd(f, offset_content).inspect_err(|_| {
             eprintln!("Failed to parse SMDH from CIA's CXI");
         })
-    }
-
-    pub fn from_cia_meta<T: Read + Seek>(f: &mut T) -> Result<Self, N3DSParsingError> {
-        const CIA_META_SMDH_OFFSET: u64 = 0x400;
-        let meta_start_pos = f.stream_position()?;
-
-        f.seek(SeekFrom::Start(meta_start_pos + CIA_META_SMDH_OFFSET))?;
-        Self::from_smdh(f)
     }
 
     pub fn from_cia_tmd<T: Read + Seek>(
@@ -276,18 +247,25 @@ impl SMDHIcon {
     ) -> Result<Self, N3DSParsingError> {
         let title_metadata = CIATitleMetadata::from_file(f)?;
 
-        f.seek(SeekFrom::Start(content_offset))?;
-        let Some(cxi_content) = title_metadata
-            .content_chunk_records()
-            .iter()
-            .find(|item| item.content_index == CIAContentIndex::MainContent)
-        else {
+        let mut cxi_offset = content_offset;
+        let mut cxi_content = None;
+        for item in title_metadata.content_chunk_records() {
+            if item.content_index == CIAContentIndex::MainContent {
+                cxi_content = Some(item);
+                break;
+            }
+            cxi_offset += item.content_size;
+        }
+
+        let Some(cxi_content) = cxi_content else {
             return Err(CIAParsingError::NoIconAvailable(CXIParsingError::NoCXIContent).into());
         };
 
         if cxi_content.content_type.is_encrypted() {
             return Err(CIAParsingError::NoIconAvailable(CXIParsingError::FileEncrypted).into());
-        };
+        }
+
+        f.seek(SeekFrom::Start(cxi_offset))?;
         Self::from_cxi(f)
     }
 }

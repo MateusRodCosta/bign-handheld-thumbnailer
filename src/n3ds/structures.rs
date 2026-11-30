@@ -35,7 +35,10 @@ use crate::utils::rgb888::{Rgb565, Rgb888};
  * located inside the CIA.
  *
  * Do also note that the extended header with a SMHD is optional for the .3dsx file format.
-*/
+ */
+
+const SMDH_LARGE_ICON_OFFSET: u64 = 0x24C0;
+const SMDH_LARGE_ICON_SIZE: usize = 0x1200;
 
 #[derive(Debug)]
 pub struct SMDHIcon {
@@ -69,7 +72,10 @@ impl SMDHIcon {
                         | ((y & 4) << 3));
 
                 let byte_offset = morton_index * 2;
-                let raw_pixel = [large_icon_bytes[byte_offset], large_icon_bytes[byte_offset + 1]];
+                let raw_pixel = [
+                    large_icon_bytes[byte_offset],
+                    large_icon_bytes[byte_offset + 1],
+                ];
                 let pixel = Rgb888::from(Rgb565::from(raw_pixel));
 
                 img.put_pixel(x as u32, y as u32, Rgba([pixel.r, pixel.g, pixel.b, 0xFF]));
@@ -82,18 +88,14 @@ impl SMDHIcon {
 
 impl SMDHIcon {
     pub fn from_smdh<T: Read + Seek>(f: &mut T) -> Result<Self, N3DSParsingError> {
-        const SMDH_LARGE_ICON_OFFSET: u64 = 0x24C0;
-        const SMDH_LARGE_ICON_SIZE: usize = 0x1200;
-
-        let smdh_start_pos = f.stream_position()?;
-
         let mut smdh_magic = [0u8; 4];
         f.read_exact(&mut smdh_magic)?;
         if b"SMDH" != &smdh_magic {
             return Err(N3DSParsingError::FileMagicNotFound("SMDH", smdh_magic));
         }
 
-        f.seek(SeekFrom::Start(smdh_start_pos + SMDH_LARGE_ICON_OFFSET))?;
+        const SMDH_LARGE_ICON_SKIP: i64 = (SMDH_LARGE_ICON_OFFSET - 4) as i64;
+        f.seek(SeekFrom::Current(SMDH_LARGE_ICON_SKIP))?;
         let mut large_icon_bytes = [0u8; SMDH_LARGE_ICON_SIZE];
         f.read_exact(&mut large_icon_bytes)?;
         Ok(Self {
@@ -101,32 +103,46 @@ impl SMDHIcon {
         })
     }
 
-    pub fn from_n3dsx<T: Read + Seek>(f: &mut T) -> Result<Self, N3DSParsingError> {
-        const N3DSX_EXTENDED_HEADER_OFFSET: u64 = 0x20;
+    pub fn from_smdh_with_header<T: Read + Seek>(
+        f: &mut T,
+        header: &[u8; 512],
+    ) -> Result<Self, N3DSParsingError> {
+        let smdh_magic: [u8; 4] = header[..4].try_into().unwrap();
+        if b"SMDH" != &smdh_magic {
+            return Err(N3DSParsingError::FileMagicNotFound("SMDH", smdh_magic));
+        }
 
-        let mut n3dsx_magic = [0u8; 4];
-        f.read_exact(&mut n3dsx_magic)?;
+        f.seek(SeekFrom::Start(SMDH_LARGE_ICON_OFFSET))?;
+        let mut large_icon_bytes = [0u8; SMDH_LARGE_ICON_SIZE];
+        f.read_exact(&mut large_icon_bytes)?;
+        Ok(Self {
+            large_icon: Self::generate_icon_from_bytes(&large_icon_bytes),
+        })
+    }
+
+    pub fn from_n3dsx<T: Read + Seek>(
+        f: &mut T,
+        header: &[u8; 512],
+    ) -> Result<Self, N3DSParsingError> {
+        const N3DSX_EXTENDED_HEADER_OFFSET: usize = 0x20;
+
+        let n3dsx_magic: [u8; 4] = header[..4].try_into().unwrap();
         if b"3DSX" != &n3dsx_magic {
             return Err(N3DSParsingError::FileMagicNotFound("3DSX", n3dsx_magic));
         }
 
-        let mut header_size = [0u8; 2];
-        f.read_exact(&mut header_size)?;
-        let header_size = u16::from_le_bytes(header_size);
+        let header_size = u16::from_le_bytes(header[4..6].try_into().unwrap());
         if header_size <= 32 {
             return Err(N3DSParsingError::N3DSXParsingError3DSXNoExtendedHeader(
                 header_size,
             ));
         }
 
-        f.seek(SeekFrom::Start(N3DSX_EXTENDED_HEADER_OFFSET))?;
-        let mut smdh_offset = [0u8; 4];
-        f.read_exact(&mut smdh_offset)?;
-        let smdh_offset = u32::from_le_bytes(smdh_offset);
-
-        let mut smdh_size = [0u8; 4];
-        f.read_exact(&mut smdh_size)?;
-        let _smdh_size = u32::from_le_bytes(smdh_size);
+        let smdh_offset = u32::from_le_bytes(
+            header[N3DSX_EXTENDED_HEADER_OFFSET..N3DSX_EXTENDED_HEADER_OFFSET + 4]
+                .try_into()
+                .unwrap(),
+        );
 
         f.seek(SeekFrom::Start(smdh_offset.into()))?;
         Self::from_smdh(f)

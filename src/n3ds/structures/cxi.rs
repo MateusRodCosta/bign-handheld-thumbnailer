@@ -4,7 +4,7 @@ use std::io::{Read, Seek, SeekFrom};
 
 use crate::n3ds::{
     errors::{CXIParsingError, N3DSParsingError},
-    structures::{cxi::ncch_flags::NCCHFlags, SMDHIcon},
+    structures::{SMDHIcon, cxi::ncch_flags::NCCHFlags},
 };
 
 #[derive(Debug)]
@@ -39,48 +39,61 @@ impl ExeFSFileHeader {
     }
 }
 
+fn parse_cxi_exefs_offset(header: &[u8; 512]) -> Result<u64, N3DSParsingError> {
+    const CXI_HEADER_MAGIC_OFFSET: usize = 0x100;
+    const CXI_HEADER_FLAGS_OFFSET: usize = 0x188;
+    const CXI_HEADER_EXEFS_OFFSET_VALUE: usize = 0x1A0;
+    const CXI_MEDIA_UNIT_SIZE: u64 = 0x200;
+    const CXI_MAGIC_STR: &str = "NCCH";
+
+    let cxi_magic: [u8; 4] = header[CXI_HEADER_MAGIC_OFFSET..CXI_HEADER_MAGIC_OFFSET + 4]
+        .try_into()
+        .unwrap();
+    if CXI_MAGIC_STR.as_bytes() != cxi_magic {
+        return Err(N3DSParsingError::FileMagicNotFound(
+            CXI_MAGIC_STR,
+            cxi_magic,
+        ));
+    }
+
+    let flags: [u8; 8] = header[CXI_HEADER_FLAGS_OFFSET..CXI_HEADER_FLAGS_OFFSET + 8]
+        .try_into()
+        .unwrap();
+    let flags = NCCHFlags::try_from(flags)?;
+    if !flags.security.is_not_encrypted() {
+        return Err(CXIParsingError::FileEncrypted.into());
+    }
+
+    let exefs_offset = u64::from(u32::from_le_bytes(
+        header[CXI_HEADER_EXEFS_OFFSET_VALUE..CXI_HEADER_EXEFS_OFFSET_VALUE + 4]
+            .try_into()
+            .unwrap(),
+    )) * CXI_MEDIA_UNIT_SIZE;
+
+    if exefs_offset < 512 {
+        return Err(CXIParsingError::ExeFSIconFileNotFound.into());
+    }
+
+    Ok(exefs_offset)
+}
+
 impl SMDHIcon {
+    pub fn from_cxi_with_header<T: Read + Seek>(
+        f: &mut T,
+        header: &[u8; 512],
+    ) -> Result<Self, N3DSParsingError> {
+        let exefs_offset = parse_cxi_exefs_offset(header)?;
+        f.seek(SeekFrom::Start(exefs_offset))?;
+        Self::from_exefs(f)
+    }
+
     pub fn from_cxi<T: Read + Seek>(f: &mut T) -> Result<Self, N3DSParsingError> {
-        const CXI_HEADER_MAGIC_OFFSET: u64 = 0x100;
-        const CXI_HEADER_FLAGS_OFFSET: u64 = 0x188;
-        const CXI_HEADER_EXEFS_OFFSET_VALUE: u64 = 0x1A0;
-        const CXI_MEDIA_UNIT_SIZE: u64 = 0x200;
-        const CXI_MAGIC_STR: &str = "NCCH";
+        let mut header = [0u8; 512];
+        f.read_exact(&mut header)?;
 
-        let cxi_start_pos = f.stream_position()?;
-
-        f.seek(SeekFrom::Start(cxi_start_pos + CXI_HEADER_MAGIC_OFFSET))?;
-        let mut cxi_magic = [0u8; 4];
-        f.read_exact(&mut cxi_magic)?;
-        if CXI_MAGIC_STR.as_bytes() != cxi_magic {
-            return Err(N3DSParsingError::FileMagicNotFound(
-                CXI_MAGIC_STR,
-                cxi_magic,
-            ));
-        }
-
-        f.seek(SeekFrom::Start(cxi_start_pos + CXI_HEADER_FLAGS_OFFSET))?;
-        let mut flags = [0u8; 8];
-        f.read_exact(&mut flags)?;
-        let flags = NCCHFlags::try_from(flags)?;
-        let security_flags = flags.security;
-        if !security_flags.is_not_encrypted() {
-            return Err(CXIParsingError::FileEncrypted.into());
-        }
-
-        f.seek(SeekFrom::Start(
-            cxi_start_pos + CXI_HEADER_EXEFS_OFFSET_VALUE,
-        ))?;
-
-        let mut exefs_offset = [0u8; 4];
-        f.read_exact(&mut exefs_offset)?;
-        let exefs_offset: u64 = u32::from_le_bytes(exefs_offset).into(); // in media units
-        let exefs_offset = exefs_offset * CXI_MEDIA_UNIT_SIZE;
-
-        let mut _exefs_size = [0u8; 4];
-        f.read_exact(&mut _exefs_size)?;
-
-        f.seek(SeekFrom::Start(cxi_start_pos + exefs_offset))?;
+        let exefs_offset = parse_cxi_exefs_offset(&header)?;
+        let skip = i64::try_from(exefs_offset - 512).unwrap();
+        f.seek(SeekFrom::Current(skip))?;
         Self::from_exefs(f)
     }
 
@@ -88,8 +101,6 @@ impl SMDHIcon {
         const EXEFS_FILE_HEADERS_BLOCK_SIZE: usize = 0xA0;
         const EXEFS_HEADER_TOTAL_SIZE: u64 = 0x200;
         const ICON_FILENAME_STR: &str = "icon";
-
-        let exefs_start_pos = f.stream_position()?;
 
         let mut file_headers = [0u8; EXEFS_FILE_HEADERS_BLOCK_SIZE];
         f.read_exact(&mut file_headers)?;
@@ -100,9 +111,9 @@ impl SMDHIcon {
             .find(|item| item.file_name() == ICON_FILENAME_STR.as_bytes())
             .ok_or(CXIParsingError::ExeFSIconFileNotFound)?;
 
-        let icon_pos = exefs_start_pos + EXEFS_HEADER_TOTAL_SIZE + u64::from(icon_file.file_offset);
-
-        f.seek(SeekFrom::Start(icon_pos))?;
+        let skip = (EXEFS_HEADER_TOTAL_SIZE - EXEFS_FILE_HEADERS_BLOCK_SIZE as u64)
+            + u64::from(icon_file.file_offset);
+        f.seek(SeekFrom::Current(i64::try_from(skip).unwrap()))?;
         Self::from_smdh(f)
     }
 }
