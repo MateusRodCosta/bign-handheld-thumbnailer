@@ -28,8 +28,9 @@ impl SMDHIcon {
         header: &[u8; 512],
         icon_size: SMDHIconSize,
     ) -> Result<Self, N3DSParsingError> {
-        // Per https://www.3dbrew.org/wiki/NCSD#Partition_Flags:
-        // Partition flags[6] (at 0x188 + 6 = 0x18E) gives MediaUnitSize = 0x200 * 2^flags[6].
+        // Per https://www.3dbrew.org/wiki/NCSD#NCSD_header and #Partition_Flags:
+        // Magic "NCSD" is at 0x100; partition table starts at 0x120 (8x {offset, length} in media units,
+        // where partition 0 holds the main CXI); flags[6] (0x188 + 6 = 0x18E) gives MediaUnitSize = 0x200 * 2^flags[6].
         const CCI_HEADER_MAGIC_OFFSET: usize = 0x100;
         const CCI_HEADER_PARTITION_TABLE_OFFSET: usize = 0x120;
         const CCI_HEADER_MEDIA_UNIT_SIZE_SHIFT_OFFSET: usize = 0x18E;

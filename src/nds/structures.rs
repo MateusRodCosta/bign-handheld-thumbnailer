@@ -28,16 +28,15 @@ impl NDSBannerDetails {
     }
 }
 
-/// The NDS icon versions map to this:
+/// Per https://problemkaputt.de/gbatek.htm#dscartridgeicontitle, the NDS banner versions are:
 ///
-/// 0001h = Original,
-/// 0002h = With Chinese Title,
-/// 0003h = With Chinese+Korean Titles,
-/// 0103h = With Chinese+Korean Titles and animated DSi icon
+/// - `0001h` = Original (JP, EN, FR, DE, IT, ES)
+/// - `0002h` = With Chinese Title
+/// - `0003h` = With Chinese+Korean Titles
+/// - `0103h` = With Chinese+Korean Titles and animated DSi icon
 ///
-/// Do note that the animated DSi icon is not supported by this thumbnailer
+/// Do note that the animated DSi icon is not supported by this thumbnailer.
 #[allow(clippy::doc_markdown)]
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NDSIconVersion {
     V1,

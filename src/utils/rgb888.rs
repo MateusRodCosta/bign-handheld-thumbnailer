@@ -26,11 +26,9 @@ pub struct Rgb888 {
 impl From<Bgr555> for Rgb888 {
     #[inline]
     fn from(value: Bgr555) -> Self {
-        /*
-         * The NDS palette uses BGR555 for color encoding but we need RGB888
-         * So, each individual color must be isolated and converted to RGB888
-         */
-
+        // Per https://problemkaputt.de/gbatek.htm#dscartridgeicontitle:
+        // NDS palette entries are 16-bit LE BGR555 (0b0_BBBBB_GGGGG_RRRRR, range 0x0000..=0x7FFF).
+        // High-bit replication maps 5-bit channels cleanly across 0..=255.
         let c = value.0;
 
         let r5 = (c & 0x001F) as u8;
@@ -48,12 +46,9 @@ impl From<Bgr555> for Rgb888 {
 impl From<Rgb565> for Rgb888 {
     #[inline]
     fn from(value: Rgb565) -> Self {
-        /*
-         * The 3DS icon usually uses RGB565 for color encoding, although others are also supported,
-         * but we need RGB888
-         * So, each individual color must be isolated and converted to RGB888
-         */
-
+        // Per https://www.3dbrew.org/wiki/SMDH#Icon_graphics:
+        // 3DS SMDH icon pixels are 16-bit LE RGB565 (0bRRRRR_GGGGGG_BBBBB).
+        // High-bit replication maps 5/6-bit channels cleanly across 0..=255.
         let c = value.0;
 
         let r5 = ((c >> 11) & 0x001F) as u8;

@@ -40,7 +40,8 @@ impl ExeFSFileHeader {
 }
 
 fn parse_cxi_exefs_offset(header: &[u8; 512]) -> Result<u64, N3DSParsingError> {
-    // Per https://www.3dbrew.org/wiki/NCCH:
+    // Per https://www.3dbrew.org/wiki/NCCH#NCCH_Header:
+    // Magic "NCCH" is at 0x100, flags at 0x188, ExeFS offset/size at 0x1A0/0x1A4 (in media units).
     // Both CXI and CFA may contain an optional ExeFS; absence is indicated by offset/size == 0.
     // Media unit size is 0x200 * 2^flags[6].
     const CXI_HEADER_MAGIC_OFFSET: usize = 0x100;
@@ -125,6 +126,9 @@ impl SMDHIcon {
         f: &mut T,
         icon_size: SMDHIconSize,
     ) -> Result<Self, N3DSParsingError> {
+        // Per https://www.3dbrew.org/wiki/ExeFS#Format:
+        // Total header is 0x200 bytes: up to 10 file headers (16B each) at 0x00..0xA0,
+        // followed by 0x20B reserved and 0x140B SHA-256 hashes. File offsets are relative to 0x200.
         const EXEFS_FILE_HEADERS_BLOCK_SIZE: usize = 0xA0;
         const EXEFS_HEADER_TOTAL_SIZE: u64 = 0x200;
         const ICON_FILENAME_STR: &str = "icon";

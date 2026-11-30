@@ -11,17 +11,22 @@ pub enum RomFormat {
     N3dsSmdh,
     N3ds3dsx,
     N3dsCxi,
-    N3dsCci
+    N3dsCci,
 }
 
 impl RomFormat {
     pub fn detect_from_header(data: &[u8; 512]) -> Option<Self> {
+        // Per https://www.3dbrew.org/wiki/NCSD#NCSD_header and https://www.3dbrew.org/wiki/NCCH#NCCH_Header:
+        // Both container formats place their 4-byte magic at offset 0x100 (after the 0x100-byte RSA signature).
         match &data[0x100..0x104] {
             b"NCSD" => return Some(Self::N3dsCci),
             b"NCCH" => return Some(Self::N3dsCxi),
             _ => {}
         }
 
+        // Per https://www.3dbrew.org/wiki/SMDH#Format, 3DSX_Format, and CIA:
+        // SMDH and 3DSX start with 4-byte magic at 0x000.
+        // CIA has no magic; standard headers begin with archive_header_size = 0x2020 (u32 LE) and type = 0x0000 (u16 LE).
         match &data[0x000..0x004] {
             b"SMDH" => return Some(Self::N3dsSmdh),
             b"3DSX" => return Some(Self::N3ds3dsx),
@@ -31,6 +36,9 @@ impl RomFormat {
             _ => {}
         }
 
+        // Per https://problemkaputt.de/gbatek.htm#dscartridgeheader:
+        // 0x15C (2B LE) is the Nintendo Logo CRC-16 (fixed 0xCF56);
+        // 0x0C0 (0x9C bytes) is the compressed Nintendo Logo bitmap (starts with 24 FF AE 51).
         if data[0x15C..0x15E] == [0x56, 0xCF] && data[0x0C0..0x0C4] == [0x24, 0xFF, 0xAE, 0x51] {
             return Some(Self::Nds);
         }

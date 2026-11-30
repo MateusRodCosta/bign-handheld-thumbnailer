@@ -5,6 +5,8 @@ use crate::n3ds::errors::{CIAParsingError, CXIParsingError, N3DSParsingError};
 
 use super::{SMDHIcon, SMDHIconSize};
 
+/// Per https://www.3dbrew.org/wiki/CIA#Meta:
+/// Known Meta section sizes: 0 (absent), 8 (CVer USA), 0x200 (dummy), 0x3AC0 (0x400 header + 0x36C0 SMDH).
 #[derive(Debug, PartialEq, Eq)]
 pub enum CIAMetaSize {
     None,
@@ -27,6 +29,8 @@ impl TryFrom<u32> for CIAMetaSize {
     }
 }
 
+/// Per https://www.3dbrew.org/wiki/Title_metadata#Signature_Data:
+/// Big-endian 4-byte signature type determining the signature and 64-byte alignment padding sizes.
 #[derive(Debug)]
 enum CIASignatureType {
     Rsa4096Sha1,

@@ -23,6 +23,10 @@ pub fn extract_nds_banner<T: Read + Seek>(
     f: &mut T,
     header: &[u8; 512],
 ) -> Result<NDSBannerDetails, NDSParsingError> {
+    // Per https://problemkaputt.de/gbatek.htm#dscartridgeheader and #dscartridgeicontitle:
+    // Header 0x068 (4B LE) is the Icon/Title banner offset (0 = no banner).
+    // Banner starts with version at 0x000 (2B LE), 32x32 4bpp icon bitmap at 0x020 (0x200B),
+    // and 16-color BGR555 palette at 0x220 (0x20B).
     const NDS_HEADER_BANNER_OFFSET_OFFSET: usize = 0x068;
     const NDS_BANNER_SIZE: usize = 0x240;
 
@@ -53,6 +57,7 @@ pub fn extract_nds_banner<T: Read + Seek>(
 }
 
 fn extract_palette_colors(palette_raw: &[u8; 0x20]) -> [PaletteColor; 16] {
+    // Per GBATEK (#dscartridgeicontitle): 16x BGR555 colors; index 0 is transparent and ignored.
     let mut palette_colors: [PaletteColor; 16] = std::array::from_fn(|i| {
         let bytes = [palette_raw[i * 2], palette_raw[i * 2 + 1]];
         let rgb = Rgb888::from(Bgr555::from(bytes));
@@ -69,10 +74,10 @@ fn extract_palette_colors(palette_raw: &[u8; 0x20]) -> [PaletteColor; 16] {
 
 fn generate_nds_icon(logo_data: &[u8; 0x200], palette: &[PaletteColor; 16]) -> RgbaImage {
     /*
-     * The NDS icon is 32x32 px divided into 8x8 tiles
+     * The NDS icon is 32x32 px divided into 4x4 tiles of 8x8 pixels (4bpp = 0x20 bytes/tile).
      * Each byte in the logo data represents the color data for 2 pixels:
-     * The lower 4 bits represent the pallete index for one pixel,
-     * the higher 4 bits the same but for a second pixel
+     * The lower 4 bits represent the palette index for the left pixel,
+     * the higher 4 bits for the right pixel.
      */
 
     /*
