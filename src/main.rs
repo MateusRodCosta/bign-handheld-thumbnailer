@@ -18,7 +18,7 @@ use crate::args::{MAX_THUMBNAIL_SIZE, ThumbnailerCommand, ThumbnailerFileParams}
 use crate::error::ThumbnailerError;
 use crate::utils::{RomFormat, get_rom_format};
 
-use crate::n3ds::structures::SMDHIcon;
+use crate::n3ds::structures::{SMDH_SMALL_ICON_DIMENSION, SMDHIcon, SMDHIconSize};
 use crate::nds::extract_nds_banner;
 
 fn main() -> ExitCode {
@@ -49,6 +49,7 @@ fn show_help() -> Result<(), ThumbnailerError> {
          Usage: {NAME} [OPTIONS] <INPUT_FILE> [OUTPUT_FILE]\n\n\
          Options:\n  \
            -s <SIZE>      Target square thumbnail size in pixels (max {MAX_THUMBNAIL_SIZE})\n  \
+           --small        Extract the 24x24 small icon instead of 48x48 (3DS only)\n  \
            -n             Dry run (extract icon without saving)\n  \
            -h, --help     Show this help message\n  \
            -V, --version  Show version information"
@@ -73,7 +74,7 @@ fn resize_icon(img: RgbaImage, target_size: Option<u32>, format: RomFormat) -> R
         return img;
     };
 
-    let width = img.width(); // Icons are always square (32x32 or 48x48)
+    let width = img.width(); // Icons are always square (24x24, 32x32, or 48x48)
     if size == width || size == 0 {
         return img;
     }
@@ -81,7 +82,7 @@ fn resize_icon(img: RgbaImage, target_size: Option<u32>, format: RomFormat) -> R
     let filter = match (format, size) {
         // NDS is 32x32 pixel art with 1-bit alpha: always use Nearest on integer multiples (64, 128, 256)
         (RomFormat::Nds, s) if s > width && s % width == 0 => FilterType::Nearest,
-        // Any format at exact 2x size (e.g., 32->64 or 48->96): Nearest keeps crisp edges
+        // Any format at exact 2x size (e.g., 24->48, 32->64, or 48->96): Nearest keeps crisp edges
         (_, s) if s == width * 2 => FilterType::Nearest,
         // Small non-integer scale (up to 2x) or downscaling: simple bilinear filter
         (_, s) if s <= width * 2 => FilterType::Triangle,
@@ -110,14 +111,27 @@ fn generate_thumbnail(file_params: ThumbnailerFileParams) -> Result<(), Thumbnai
     }
 
     let rom_format = get_rom_format(path, &header_bytes)?;
+    let n3ds_icon_size = if file_params.use_small_icon
+        || matches!(file_params.size, Some(1..=SMDH_SMALL_ICON_DIMENSION))
+    {
+        SMDHIconSize::Small
+    } else {
+        SMDHIconSize::Large
+    };
 
     let img = match rom_format {
         RomFormat::Nds => extract_nds_banner(&mut input, &header_bytes)?.icon,
-        RomFormat::N3dsCia => SMDHIcon::from_cia(&mut input, &header_bytes)?.large_icon,
-        RomFormat::N3dsSmdh => SMDHIcon::from_smdh_with_header(&mut input, &header_bytes)?.large_icon,
-        RomFormat::N3ds3dsx => SMDHIcon::from_n3dsx(&mut input, &header_bytes)?.large_icon,
-        RomFormat::N3dsCxi => SMDHIcon::from_cxi_with_header(&mut input, &header_bytes)?.large_icon,
-        RomFormat::N3dsCci => SMDHIcon::from_cci(&mut input, &header_bytes)?.large_icon,
+        RomFormat::N3dsCia => SMDHIcon::from_cia(&mut input, &header_bytes, n3ds_icon_size)?.icon,
+        RomFormat::N3dsSmdh => {
+            SMDHIcon::from_smdh_with_header(&mut input, &header_bytes, n3ds_icon_size)?.icon
+        }
+        RomFormat::N3ds3dsx => {
+            SMDHIcon::from_n3dsx(&mut input, &header_bytes, n3ds_icon_size)?.icon
+        }
+        RomFormat::N3dsCxi => {
+            SMDHIcon::from_cxi_with_header(&mut input, &header_bytes, n3ds_icon_size)?.icon
+        }
+        RomFormat::N3dsCci => SMDHIcon::from_cci(&mut input, &header_bytes, n3ds_icon_size)?.icon,
     };
 
     // Whether to skip saving file

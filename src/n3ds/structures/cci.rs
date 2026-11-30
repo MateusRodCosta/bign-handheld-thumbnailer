@@ -2,7 +2,7 @@ use std::io::{Read, Seek, SeekFrom};
 
 use crate::n3ds::{
     errors::{CXIParsingError, N3DSParsingError},
-    structures::SMDHIcon,
+    structures::{SMDHIcon, SMDHIconSize},
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -26,6 +26,7 @@ impl SMDHIcon {
     pub fn from_cci<T: Read + Seek>(
         f: &mut T,
         header: &[u8; 512],
+        icon_size: SMDHIconSize,
     ) -> Result<Self, N3DSParsingError> {
         // Per https://www.3dbrew.org/wiki/NCSD#Partition_Flags:
         // Partition flags[6] (at 0x188 + 6 = 0x18E) gives MediaUnitSize = 0x200 * 2^flags[6].
@@ -64,6 +65,6 @@ impl SMDHIcon {
         }
 
         f.seek(SeekFrom::Start(first_partition.offset))?;
-        Self::from_cxi(f)
+        Self::from_cxi(f, icon_size)
     }
 }

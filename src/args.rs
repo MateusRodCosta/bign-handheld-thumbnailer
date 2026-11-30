@@ -34,6 +34,7 @@ impl TryFrom<Arguments> for ThumbnailerCommand {
 #[derive(Debug)]
 pub struct ThumbnailerFileParams {
     pub is_dry_run: bool,
+    pub use_small_icon: bool,
     pub size: Option<u32>,
     pub input_file: PathBuf,
     pub output_file: Option<PathBuf>,
@@ -44,6 +45,7 @@ impl TryFrom<Arguments> for ThumbnailerFileParams {
 
     fn try_from(mut args: Arguments) -> Result<Self, Self::Error> {
         let is_dry_run = args.contains("-n");
+        let use_small_icon = args.contains("--small");
         let size: Option<u32> = args.opt_value_from_str("-s")?;
         if let Some(s) = size
             && s > MAX_THUMBNAIL_SIZE
@@ -82,6 +84,7 @@ impl TryFrom<Arguments> for ThumbnailerFileParams {
 
         Ok(Self {
             is_dry_run,
+            use_small_icon,
             size,
             input_file,
             output_file,

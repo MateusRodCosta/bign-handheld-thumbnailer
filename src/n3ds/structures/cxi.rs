@@ -4,7 +4,7 @@ use std::io::{Read, Seek, SeekFrom};
 
 use crate::n3ds::{
     errors::{CXIParsingError, N3DSParsingError},
-    structures::{SMDHIcon, cxi::ncch_flags::NCCHFlags},
+    structures::{SMDHIcon, SMDHIconSize, cxi::ncch_flags::NCCHFlags},
 };
 
 #[derive(Debug)]
@@ -100,23 +100,31 @@ impl SMDHIcon {
     pub fn from_cxi_with_header<T: Read + Seek>(
         f: &mut T,
         header: &[u8; 512],
+        icon_size: SMDHIconSize,
     ) -> Result<Self, N3DSParsingError> {
         let exefs_offset = parse_cxi_exefs_offset(header)?;
         f.seek(SeekFrom::Start(exefs_offset))?;
-        Self::from_exefs(f)
+        Self::from_exefs(f, icon_size)
     }
 
-    pub fn from_cxi<T: Read + Seek>(f: &mut T) -> Result<Self, N3DSParsingError> {
+    pub fn from_cxi<T: Read + Seek>(
+        f: &mut T,
+        icon_size: SMDHIconSize,
+    ) -> Result<Self, N3DSParsingError> {
         let mut header = [0u8; 512];
         f.read_exact(&mut header)?;
 
         let exefs_offset = parse_cxi_exefs_offset(&header)?;
-        let skip = i64::try_from(exefs_offset - 512).map_err(|_| CXIParsingError::ExeFSIconFileNotFound)?;
+        let skip = i64::try_from(exefs_offset - 512)
+            .map_err(|_| CXIParsingError::ExeFSIconFileNotFound)?;
         f.seek(SeekFrom::Current(skip))?;
-        Self::from_exefs(f)
+        Self::from_exefs(f, icon_size)
     }
 
-    pub fn from_exefs<T: Read + Seek>(f: &mut T) -> Result<Self, N3DSParsingError> {
+    pub fn from_exefs<T: Read + Seek>(
+        f: &mut T,
+        icon_size: SMDHIconSize,
+    ) -> Result<Self, N3DSParsingError> {
         const EXEFS_FILE_HEADERS_BLOCK_SIZE: usize = 0xA0;
         const EXEFS_HEADER_TOTAL_SIZE: u64 = 0x200;
         const ICON_FILENAME_STR: &str = "icon";
@@ -133,6 +141,6 @@ impl SMDHIcon {
         let skip = (EXEFS_HEADER_TOTAL_SIZE - EXEFS_FILE_HEADERS_BLOCK_SIZE as u64)
             + u64::from(icon_file.file_offset);
         f.seek(SeekFrom::Current(i64::try_from(skip).unwrap()))?;
-        Self::from_smdh(f)
+        Self::from_smdh(f, icon_size)
     }
 }

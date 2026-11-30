@@ -3,7 +3,7 @@ use std::io::{Read, Seek, SeekFrom};
 
 use crate::n3ds::errors::{CIAParsingError, CXIParsingError, N3DSParsingError};
 
-use super::SMDHIcon;
+use super::{SMDHIcon, SMDHIconSize};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum CIAMetaSize {
@@ -203,6 +203,7 @@ impl SMDHIcon {
     pub fn from_cia<T: Read + Seek>(
         f: &mut T,
         header: &[u8; 512],
+        icon_size: SMDHIconSize,
     ) -> Result<Self, N3DSParsingError> {
         /*
          * Per https://www.3dbrew.org/wiki/CIA:
@@ -260,12 +261,12 @@ impl SMDHIcon {
                 .ok_or(CIAParsingError::OffsetOverflow)?;
 
             f.seek(SeekFrom::Start(offset_meta_smdh))?;
-            return Self::from_smdh(f);
+            return Self::from_smdh(f, icon_size);
         }
         eprintln!("CIA Meta section not present, attempting CIA's CXI..");
 
         f.seek(SeekFrom::Start(offset_tmd))?;
-        Self::from_cia_tmd(f, offset_content).inspect_err(|_| {
+        Self::from_cia_tmd(f, offset_content, icon_size).inspect_err(|_| {
             eprintln!("Failed to parse SMDH from CIA's CXI");
         })
     }
@@ -273,6 +274,7 @@ impl SMDHIcon {
     pub fn from_cia_tmd<T: Read + Seek>(
         f: &mut T,
         content_offset: u64,
+        icon_size: SMDHIconSize,
     ) -> Result<Self, N3DSParsingError> {
         let title_metadata = CIATitleMetadata::from_file(f)?;
 
@@ -297,6 +299,6 @@ impl SMDHIcon {
         }
 
         f.seek(SeekFrom::Start(cxi_offset))?;
-        Self::from_cxi(f)
+        Self::from_cxi(f, icon_size)
     }
 }

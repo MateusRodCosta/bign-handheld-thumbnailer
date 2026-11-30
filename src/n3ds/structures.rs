@@ -37,23 +37,57 @@ use crate::utils::rgb888::{Rgb565, Rgb888};
  * Do also note that the extended header with a SMHD is optional for the .3dsx file format.
  */
 
+// Per https://www.3dbrew.org/wiki/SMDH#Icon_graphics:
+// 0x2040 (0x480 bytes): Small 24x24 RGB565 tiled icon
+// 0x24C0 (0x1200 bytes): Large 48x48 RGB565 tiled icon
+pub const SMDH_SMALL_ICON_DIMENSION: u32 = 24;
+pub const SMDH_LARGE_ICON_DIMENSION: u32 = 48;
+
+const SMDH_SMALL_ICON_OFFSET: u64 = 0x2040;
+const SMDH_SMALL_ICON_BYTE_SIZE: usize = 0x480;
+
 const SMDH_LARGE_ICON_OFFSET: u64 = 0x24C0;
-const SMDH_LARGE_ICON_SIZE: usize = 0x1200;
+const SMDH_LARGE_ICON_BYTE_SIZE: usize = 0x1200;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SMDHIconSize {
+    Small,
+    Large,
+}
+
+impl SMDHIconSize {
+    const fn smdh_offset(self) -> u64 {
+        match self {
+            Self::Small => SMDH_SMALL_ICON_OFFSET,
+            Self::Large => SMDH_LARGE_ICON_OFFSET,
+        }
+    }
+}
 
 #[derive(Debug)]
 pub struct SMDHIcon {
-    pub large_icon: ImageBuffer<Rgba<u8>, Vec<u8>>,
+    pub icon: ImageBuffer<Rgba<u8>, Vec<u8>>,
 }
 
 impl SMDHIcon {
-    fn generate_icon_from_bytes(large_icon_bytes: &[u8; 0x1200]) -> ImageBuffer<Rgba<u8>, Vec<u8>> {
+    fn generate_icon_from_bytes(
+        icon_bytes: &[u8],
+        icon_dimension: u32,
+    ) -> ImageBuffer<Rgba<u8>, Vec<u8>> {
         /*
-         * The large 3DS icon is 48x48 px and divided in tiles according to Morton order
-         * Each color will usually be RGB565 although it's not the only supported color enconding
+         * 3DS icons are 24x24 (small) or 48x48 (large) px and divided into 8x8 tiles
+         * according to Morton order. Each pixel is RGB565 (16bpp).
          */
 
-        const LARGE_ICON_SIZE: u32 = 48;
-        let mut img = RgbaImage::new(LARGE_ICON_SIZE, LARGE_ICON_SIZE);
+        debug_assert!(icon_dimension.is_multiple_of(8));
+        debug_assert_eq!(
+            icon_bytes.len(),
+            (icon_dimension as usize) * (icon_dimension as usize) * 2
+        );
+
+        let mut img = RgbaImage::new(icon_dimension, icon_dimension);
+        let dim = icon_dimension as usize;
+        let tiles_per_row = dim >> 3;
 
         /*
          * Due to the Morton order, the code for the coordinates of the pixels is oxided from
@@ -61,9 +95,9 @@ impl SMDHIcon {
          * Many thanks to ihaveamac from the Nintendo Homebrew Discord for the help
          */
 
-        for y in 0..LARGE_ICON_SIZE as usize {
-            for x in 0..LARGE_ICON_SIZE as usize {
-                let morton_index = (((y >> 3) * ((LARGE_ICON_SIZE as usize) >> 3) + (x >> 3)) << 6)
+        for y in 0..dim {
+            for x in 0..dim {
+                let morton_index = (((y >> 3) * tiles_per_row + (x >> 3)) << 6)
                     + ((x & 1)
                         | ((y & 1) << 1)
                         | ((x & 2) << 1)
@@ -72,10 +106,7 @@ impl SMDHIcon {
                         | ((y & 4) << 3));
 
                 let byte_offset = morton_index * 2;
-                let raw_pixel = [
-                    large_icon_bytes[byte_offset],
-                    large_icon_bytes[byte_offset + 1],
-                ];
+                let raw_pixel = [icon_bytes[byte_offset], icon_bytes[byte_offset + 1]];
                 let pixel = Rgb888::from(Rgb565::from(raw_pixel));
 
                 img.put_pixel(x as u32, y as u32, Rgba([pixel.r, pixel.g, pixel.b, 0xFF]));
@@ -84,45 +115,62 @@ impl SMDHIcon {
 
         img
     }
+
+    fn read_icon_from_stream<T: Read>(
+        f: &mut T,
+        icon_size: SMDHIconSize,
+    ) -> Result<Self, N3DSParsingError> {
+        let icon = match icon_size {
+            SMDHIconSize::Small => {
+                let mut bytes = [0u8; SMDH_SMALL_ICON_BYTE_SIZE];
+                f.read_exact(&mut bytes)?;
+                Self::generate_icon_from_bytes(&bytes, SMDH_SMALL_ICON_DIMENSION)
+            }
+            SMDHIconSize::Large => {
+                let mut bytes = [0u8; SMDH_LARGE_ICON_BYTE_SIZE];
+                f.read_exact(&mut bytes)?;
+                Self::generate_icon_from_bytes(&bytes, SMDH_LARGE_ICON_DIMENSION)
+            }
+        };
+
+        Ok(Self { icon })
+    }
 }
 
 impl SMDHIcon {
-    pub fn from_smdh<T: Read + Seek>(f: &mut T) -> Result<Self, N3DSParsingError> {
+    pub fn from_smdh<T: Read + Seek>(
+        f: &mut T,
+        icon_size: SMDHIconSize,
+    ) -> Result<Self, N3DSParsingError> {
         let mut smdh_magic = [0u8; 4];
         f.read_exact(&mut smdh_magic)?;
         if b"SMDH" != &smdh_magic {
             return Err(N3DSParsingError::FileMagicNotFound("SMDH", smdh_magic));
         }
 
-        const SMDH_LARGE_ICON_SKIP: i64 = (SMDH_LARGE_ICON_OFFSET - 4) as i64;
-        f.seek(SeekFrom::Current(SMDH_LARGE_ICON_SKIP))?;
-        let mut large_icon_bytes = [0u8; SMDH_LARGE_ICON_SIZE];
-        f.read_exact(&mut large_icon_bytes)?;
-        Ok(Self {
-            large_icon: Self::generate_icon_from_bytes(&large_icon_bytes),
-        })
+        let icon_skip = (icon_size.smdh_offset() - 4) as i64;
+        f.seek(SeekFrom::Current(icon_skip))?;
+        Self::read_icon_from_stream(f, icon_size)
     }
 
     pub fn from_smdh_with_header<T: Read + Seek>(
         f: &mut T,
         header: &[u8; 512],
+        icon_size: SMDHIconSize,
     ) -> Result<Self, N3DSParsingError> {
         let smdh_magic: [u8; 4] = header[..4].try_into().unwrap();
         if b"SMDH" != &smdh_magic {
             return Err(N3DSParsingError::FileMagicNotFound("SMDH", smdh_magic));
         }
 
-        f.seek(SeekFrom::Start(SMDH_LARGE_ICON_OFFSET))?;
-        let mut large_icon_bytes = [0u8; SMDH_LARGE_ICON_SIZE];
-        f.read_exact(&mut large_icon_bytes)?;
-        Ok(Self {
-            large_icon: Self::generate_icon_from_bytes(&large_icon_bytes),
-        })
+        f.seek(SeekFrom::Start(icon_size.smdh_offset()))?;
+        Self::read_icon_from_stream(f, icon_size)
     }
 
     pub fn from_n3dsx<T: Read + Seek>(
         f: &mut T,
         header: &[u8; 512],
+        icon_size: SMDHIconSize,
     ) -> Result<Self, N3DSParsingError> {
         // Per https://www.3dbrew.org/wiki/3DSX_Format:
         // Base header is 32 bytes; extended header starts at 0x20 with smdh_offset (4B) and smdh_size (4B).
@@ -157,6 +205,6 @@ impl SMDHIcon {
         }
 
         f.seek(SeekFrom::Start(smdh_offset.into()))?;
-        Self::from_smdh(f)
+        Self::from_smdh(f, icon_size)
     }
 }
