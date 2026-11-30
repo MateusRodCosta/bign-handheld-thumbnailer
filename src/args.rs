@@ -4,17 +4,24 @@ use pico_args::Arguments;
 
 use crate::error::ThumbnailerError;
 
+pub const MAX_THUMBNAIL_SIZE: u32 = 4096;
+
 #[derive(Debug)]
 pub enum ThumbnailerCommand {
+    ShowHelp,
     ShowVersion,
     GenerateThumbnail(ThumbnailerFileParams),
 }
 
-impl TryFrom<&mut Arguments> for ThumbnailerCommand {
+impl TryFrom<Arguments> for ThumbnailerCommand {
     type Error = ThumbnailerError;
 
-    fn try_from(args: &mut Arguments) -> Result<Self, Self::Error> {
-        if args.contains("--version") {
+    fn try_from(mut args: Arguments) -> Result<Self, Self::Error> {
+        if args.contains(["-h", "--help"]) {
+            return Ok(Self::ShowHelp);
+        }
+
+        if args.contains(["-V", "--version"]) {
             return Ok(Self::ShowVersion);
         }
 
@@ -32,14 +39,46 @@ pub struct ThumbnailerFileParams {
     pub output_file: Option<PathBuf>,
 }
 
-impl TryFrom<&mut Arguments> for ThumbnailerFileParams {
+impl TryFrom<Arguments> for ThumbnailerFileParams {
     type Error = ThumbnailerError;
 
-    fn try_from(args: &mut Arguments) -> Result<Self, Self::Error> {
+    fn try_from(mut args: Arguments) -> Result<Self, Self::Error> {
         let is_dry_run = args.contains("-n");
-        let size = args.opt_value_from_str("-s")?;
-        let input_file = args.free_from_str()?;
-        let output_file = args.opt_free_from_str()?;
+        let size: Option<u32> = args.opt_value_from_str("-s")?;
+        if let Some(s) = size
+            && s > MAX_THUMBNAIL_SIZE
+        {
+            return Err(ThumbnailerError::InvalidThumbnailSize {
+                size: s,
+                max: MAX_THUMBNAIL_SIZE,
+            });
+        }
+
+        let mut positional = Vec::with_capacity(2);
+        let mut after_double_dash = false;
+        for arg in args.finish() {
+            if !after_double_dash && arg == "--" {
+                after_double_dash = true;
+                continue;
+            }
+            if !after_double_dash && arg.as_encoded_bytes().starts_with(b"-") {
+                return Err(ThumbnailerError::UnexpectedArguments(
+                    arg.to_string_lossy().into_owned(),
+                ));
+            }
+            positional.push(PathBuf::from(arg));
+        }
+
+        let mut iter = positional.into_iter();
+        let Some(input_file) = iter.next() else {
+            return Err(pico_args::Error::MissingArgument.into());
+        };
+        let output_file = iter.next();
+
+        let extra: Vec<String> = iter.map(|p| p.to_string_lossy().into_owned()).collect();
+        if !extra.is_empty() {
+            return Err(ThumbnailerError::UnexpectedArguments(extra.join(" ")));
+        }
 
         Ok(Self {
             is_dry_run,

@@ -40,10 +40,13 @@ impl ExeFSFileHeader {
 }
 
 fn parse_cxi_exefs_offset(header: &[u8; 512]) -> Result<u64, N3DSParsingError> {
+    // Per https://www.3dbrew.org/wiki/NCCH:
+    // Both CXI and CFA may contain an optional ExeFS; absence is indicated by offset/size == 0.
+    // Media unit size is 0x200 * 2^flags[6].
     const CXI_HEADER_MAGIC_OFFSET: usize = 0x100;
     const CXI_HEADER_FLAGS_OFFSET: usize = 0x188;
     const CXI_HEADER_EXEFS_OFFSET_VALUE: usize = 0x1A0;
-    const CXI_MEDIA_UNIT_SIZE: u64 = 0x200;
+    const CXI_HEADER_EXEFS_SIZE_VALUE: usize = 0x1A4;
     const CXI_MAGIC_STR: &str = "NCCH";
 
     let cxi_magic: [u8; 4] = header[CXI_HEADER_MAGIC_OFFSET..CXI_HEADER_MAGIC_OFFSET + 4]
@@ -64,11 +67,27 @@ fn parse_cxi_exefs_offset(header: &[u8; 512]) -> Result<u64, N3DSParsingError> {
         return Err(CXIParsingError::FileEncrypted.into());
     }
 
-    let exefs_offset = u64::from(u32::from_le_bytes(
+    let media_unit_size = flags.media_unit_size()?;
+    let exefs_offset_units = u32::from_le_bytes(
         header[CXI_HEADER_EXEFS_OFFSET_VALUE..CXI_HEADER_EXEFS_OFFSET_VALUE + 4]
             .try_into()
             .unwrap(),
-    )) * CXI_MEDIA_UNIT_SIZE;
+    );
+    let exefs_size_units = u32::from_le_bytes(
+        header[CXI_HEADER_EXEFS_SIZE_VALUE..CXI_HEADER_EXEFS_SIZE_VALUE + 4]
+            .try_into()
+            .unwrap(),
+    );
+
+    if exefs_offset_units == 0 || exefs_size_units == 0 {
+        return Err(CXIParsingError::ExeFSIconFileNotFound.into());
+    }
+
+    let exefs_offset = u64::from(exefs_offset_units)
+        .checked_mul(media_unit_size)
+        .ok_or(CXIParsingError::InvalidMediaUnitSize(
+            flags.content_unit_size_shift,
+        ))?;
 
     if exefs_offset < 512 {
         return Err(CXIParsingError::ExeFSIconFileNotFound.into());
@@ -92,7 +111,7 @@ impl SMDHIcon {
         f.read_exact(&mut header)?;
 
         let exefs_offset = parse_cxi_exefs_offset(&header)?;
-        let skip = i64::try_from(exefs_offset - 512).unwrap();
+        let skip = i64::try_from(exefs_offset - 512).map_err(|_| CXIParsingError::ExeFSIconFileNotFound)?;
         f.seek(SeekFrom::Current(skip))?;
         Self::from_exefs(f)
     }

@@ -6,6 +6,7 @@ use crate::n3ds::errors::CXIParsingError;
 pub struct NCCHFlags {
     pub crypto_method: NCCHCryptoMethodFlags,
     pub content_type: NCCHContentTypeFlags,
+    pub content_unit_size_shift: u8,
     pub security: NCCHSecurityFlags,
 }
 
@@ -13,11 +14,28 @@ impl TryFrom<[u8; 8]> for NCCHFlags {
     type Error = CXIParsingError;
 
     fn try_from(value: [u8; 8]) -> Result<Self, Self::Error> {
+        // Per https://www.3dbrew.org/wiki/NCCH#NCCH_Flags:
+        // flags[3]: Crypto Method
+        // flags[5]: Content Form Type (bits 0-1) & Content Type (bits 2-7)
+        // flags[6]: Content Unit Size = 0x200 * 2^flags[6]
+        // flags[7]: Security bit-masks (NoCrypto = 0x4)
         Ok(NCCHFlags {
             crypto_method: NCCHCryptoMethodFlags::try_from(value[3])?,
             content_type: NCCHContentTypeFlags::from_bits_truncate(value[5]),
+            content_unit_size_shift: value[6],
             security: NCCHSecurityFlags::from_bits_truncate(value[7]),
         })
+    }
+}
+
+impl NCCHFlags {
+    pub fn media_unit_size(&self) -> Result<u64, CXIParsingError> {
+        if self.content_unit_size_shift >= 32 {
+            return Err(CXIParsingError::InvalidMediaUnitSize(
+                self.content_unit_size_shift,
+            ));
+        }
+        Ok(0x200u64 << self.content_unit_size_shift)
     }
 }
 

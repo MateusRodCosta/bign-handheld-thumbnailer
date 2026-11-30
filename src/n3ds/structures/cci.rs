@@ -1,6 +1,9 @@
 use std::io::{Read, Seek, SeekFrom};
 
-use crate::n3ds::{errors::N3DSParsingError, structures::SMDHIcon};
+use crate::n3ds::{
+    errors::{CXIParsingError, N3DSParsingError},
+    structures::SMDHIcon,
+};
 
 #[derive(Debug, Clone, Copy)]
 pub struct CCIPartition {
@@ -9,16 +12,13 @@ pub struct CCIPartition {
 }
 
 impl CCIPartition {
-    pub fn from_bytes(partition_bytes: [u8; 8]) -> Self {
-        const MEDIA_UNIT_SIZE: u64 = 0x200;
+    pub fn from_bytes(partition_bytes: [u8; 8], media_unit_size: u64) -> Option<Self> {
+        let offset = u64::from(u32::from_le_bytes(partition_bytes[..4].try_into().unwrap()))
+            .checked_mul(media_unit_size)?;
+        let length = u64::from(u32::from_le_bytes(partition_bytes[4..].try_into().unwrap()))
+            .checked_mul(media_unit_size)?;
 
-        let offset = u64::from(u32::from_le_bytes(partition_bytes[..4].try_into().unwrap()));
-        let offset = offset * MEDIA_UNIT_SIZE;
-
-        let length = u64::from(u32::from_le_bytes(partition_bytes[4..].try_into().unwrap()));
-        let length = length * MEDIA_UNIT_SIZE;
-
-        CCIPartition { offset, length }
+        Some(CCIPartition { offset, length })
     }
 }
 
@@ -27,8 +27,11 @@ impl SMDHIcon {
         f: &mut T,
         header: &[u8; 512],
     ) -> Result<Self, N3DSParsingError> {
+        // Per https://www.3dbrew.org/wiki/NCSD#Partition_Flags:
+        // Partition flags[6] (at 0x188 + 6 = 0x18E) gives MediaUnitSize = 0x200 * 2^flags[6].
         const CCI_HEADER_MAGIC_OFFSET: usize = 0x100;
         const CCI_HEADER_PARTITION_TABLE_OFFSET: usize = 0x120;
+        const CCI_HEADER_MEDIA_UNIT_SIZE_SHIFT_OFFSET: usize = 0x18E;
         const CCI_MAGIC_STR: &str = "NCSD";
 
         let cci_magic: [u8; 4] = header[CCI_HEADER_MAGIC_OFFSET..CCI_HEADER_MAGIC_OFFSET + 4]
@@ -41,11 +44,24 @@ impl SMDHIcon {
             ));
         }
 
+        let unit_shift = header[CCI_HEADER_MEDIA_UNIT_SIZE_SHIFT_OFFSET];
+        let media_unit_size = if unit_shift >= 32 {
+            return Err(CXIParsingError::InvalidMediaUnitSize(unit_shift).into());
+        } else {
+            0x200u64 << unit_shift
+        };
+
         let first_partition = CCIPartition::from_bytes(
             header[CCI_HEADER_PARTITION_TABLE_OFFSET..CCI_HEADER_PARTITION_TABLE_OFFSET + 8]
                 .try_into()
                 .unwrap(),
-        );
+            media_unit_size,
+        )
+        .ok_or(CXIParsingError::InvalidMediaUnitSize(unit_shift))?;
+
+        if first_partition.offset == 0 || first_partition.length == 0 {
+            return Err(CXIParsingError::NoCXIContent.into());
+        }
 
         f.seek(SeekFrom::Start(first_partition.offset))?;
         Self::from_cxi(f)

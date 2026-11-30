@@ -124,7 +124,10 @@ impl SMDHIcon {
         f: &mut T,
         header: &[u8; 512],
     ) -> Result<Self, N3DSParsingError> {
+        // Per https://www.3dbrew.org/wiki/3DSX_Format:
+        // Base header is 32 bytes; extended header starts at 0x20 with smdh_offset (4B) and smdh_size (4B).
         const N3DSX_EXTENDED_HEADER_OFFSET: usize = 0x20;
+        const N3DSX_MIN_EXTENDED_HEADER_SIZE: u16 = 0x20 + 8;
 
         let n3dsx_magic: [u8; 4] = header[..4].try_into().unwrap();
         if b"3DSX" != &n3dsx_magic {
@@ -132,7 +135,7 @@ impl SMDHIcon {
         }
 
         let header_size = u16::from_le_bytes(header[4..6].try_into().unwrap());
-        if header_size <= 32 {
+        if header_size < N3DSX_MIN_EXTENDED_HEADER_SIZE {
             return Err(N3DSParsingError::N3DSXParsingError3DSXNoExtendedHeader(
                 header_size,
             ));
@@ -143,6 +146,15 @@ impl SMDHIcon {
                 .try_into()
                 .unwrap(),
         );
+        let smdh_size = u32::from_le_bytes(
+            header[N3DSX_EXTENDED_HEADER_OFFSET + 4..N3DSX_EXTENDED_HEADER_OFFSET + 8]
+                .try_into()
+                .unwrap(),
+        );
+
+        if smdh_offset == 0 || smdh_size == 0 {
+            return Err(N3DSParsingError::N3DSXNoSMDH);
+        }
 
         f.seek(SeekFrom::Start(smdh_offset.into()))?;
         Self::from_smdh(f)

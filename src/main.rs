@@ -5,7 +5,7 @@ mod nds;
 mod utils;
 
 use std::fs::File;
-use std::io::Read;
+use std::io::{ErrorKind, Read};
 use std::process::ExitCode;
 
 use image::{
@@ -14,7 +14,7 @@ use image::{
 };
 use pico_args::Arguments;
 
-use crate::args::{ThumbnailerCommand, ThumbnailerFileParams};
+use crate::args::{MAX_THUMBNAIL_SIZE, ThumbnailerCommand, ThumbnailerFileParams};
 use crate::error::ThumbnailerError;
 use crate::utils::{RomFormat, get_rom_format};
 
@@ -22,9 +22,9 @@ use crate::n3ds::structures::SMDHIcon;
 use crate::nds::extract_nds_banner;
 
 fn main() -> ExitCode {
-    let mut args = Arguments::from_env();
+    let args = Arguments::from_env();
 
-    if let Err(e) = ThumbnailerCommand::try_from(&mut args).and_then(bign_handheld_thumbnailer) {
+    if let Err(e) = ThumbnailerCommand::try_from(args).and_then(bign_handheld_thumbnailer) {
         eprintln!("{e}");
         return ExitCode::FAILURE;
     }
@@ -34,9 +34,26 @@ fn main() -> ExitCode {
 
 fn bign_handheld_thumbnailer(cmd: ThumbnailerCommand) -> Result<(), ThumbnailerError> {
     match cmd {
+        ThumbnailerCommand::ShowHelp => show_help(),
         ThumbnailerCommand::ShowVersion => show_version(),
         ThumbnailerCommand::GenerateThumbnail(file_params) => generate_thumbnail(file_params),
     }
+}
+
+fn show_help() -> Result<(), ThumbnailerError> {
+    const NAME: &str = env!("CARGO_PKG_NAME");
+    const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+    println!(
+        "{NAME} v{VERSION}\n\
+         Usage: {NAME} [OPTIONS] <INPUT_FILE> [OUTPUT_FILE]\n\n\
+         Options:\n  \
+           -s <SIZE>      Target square thumbnail size in pixels (max {MAX_THUMBNAIL_SIZE})\n  \
+           -n             Dry run (extract icon without saving)\n  \
+           -h, --help     Show this help message\n  \
+           -V, --version  Show version information"
+    );
+    Ok(())
 }
 
 fn show_version() -> Result<(), ThumbnailerError> {
@@ -85,7 +102,12 @@ fn generate_thumbnail(file_params: ThumbnailerFileParams) -> Result<(), Thumbnai
     let mut input = File::open(path)?;
 
     let mut header_bytes = [0u8; 512];
-    input.read_exact(&mut header_bytes)?;
+    if let Err(err) = input.read_exact(&mut header_bytes) {
+        if err.kind() == ErrorKind::UnexpectedEof {
+            return Err(ThumbnailerError::RomFormatDetectionFailure);
+        }
+        return Err(err.into());
+    }
 
     let rom_format = get_rom_format(path, &header_bytes)?;
 

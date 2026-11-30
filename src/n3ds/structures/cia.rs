@@ -80,6 +80,10 @@ pub struct CIATitleMetadata {
 
 impl CIATitleMetadata {
     pub fn from_file<T: Read + Seek>(f: &mut T) -> Result<Self, N3DSParsingError> {
+        // Per https://www.3dbrew.org/wiki/Title_metadata:
+        // Signature Data = 4B type + X signature + padding (aligned to 0x40).
+        // Header follows Signature Data: Content Count is at +0x9E (2B BE).
+        // Content Chunk Records start at Header + 0x9C4 (0x30 bytes each).
         const TITLE_METADATA_HEADER_CONTENT_COUNT_OFFSET: u64 = 0x9E;
         const CONTENT_CHUNK_RECORDS_OFFSET: u64 = 0x9C4;
         const CONTENT_CHUNK_RECORD_SIZE: usize = 0x30;
@@ -89,7 +93,7 @@ impl CIATitleMetadata {
         let signature_type = u32::from_be_bytes(signature_type);
         let signature_type = CIASignatureType::try_from(signature_type)?;
 
-        // Cursor is now right after the 4-byte signature_type field; skip signature + padding + header fields before content_count.
+        // Cursor is right after the 4-byte signature_type; skip signature + padding + header fields before content_count.
         let signature_body_size = (signature_type.size() + signature_type.padding_size()) as u64;
         let skip_to_content_count =
             i64::try_from(signature_body_size + TITLE_METADATA_HEADER_CONTENT_COUNT_OFFSET)
@@ -109,8 +113,8 @@ impl CIATitleMetadata {
 
         let content_chunk_records = chunk_bytes
             .chunks_exact(CONTENT_CHUNK_RECORD_SIZE)
-            .map(|chunk| Ok(CIAContentChunkRecord::from_bytes(chunk.try_into().unwrap())?))
-            .collect::<Result<Vec<_>, N3DSParsingError>>()?;
+            .map(|chunk| CIAContentChunkRecord::from_bytes(chunk.try_into().unwrap()))
+            .collect();
 
         Ok(CIATitleMetadata {
             content_chunk_records,
@@ -122,22 +126,24 @@ impl CIATitleMetadata {
     }
 }
 
+/// Per https://www.3dbrew.org/wiki/Title_metadata#Content_Index:
+/// 0 = Main Content, 1 = Home Menu Manual, 2 = DLP Child Container.
+/// DLC titles may use arbitrary higher indices.
 #[derive(Debug, PartialEq, Eq)]
 pub enum CIAContentIndex {
     MainContent,
     HomeMenuManual,
     DlpChildContainer,
+    Other(u16),
 }
 
-impl TryFrom<u16> for CIAContentIndex {
-    type Error = CIAParsingError;
-
-    fn try_from(value: u16) -> Result<Self, Self::Error> {
+impl From<u16> for CIAContentIndex {
+    fn from(value: u16) -> Self {
         match value {
-            0 => Ok(CIAContentIndex::MainContent),
-            1 => Ok(CIAContentIndex::HomeMenuManual),
-            2 => Ok(CIAContentIndex::DlpChildContainer),
-            _ => Err(Self::Error::ContentIndexInvalidValue(value)),
+            0 => CIAContentIndex::MainContent,
+            1 => CIAContentIndex::HomeMenuManual,
+            2 => CIAContentIndex::DlpChildContainer,
+            other => CIAContentIndex::Other(other),
         }
     }
 }
@@ -170,7 +176,7 @@ pub struct CIAContentChunkRecord {
 }
 
 impl CIAContentChunkRecord {
-    pub fn from_bytes(content_chunk_record_bytes: &[u8; 0x30]) -> Result<Self, CIAParsingError> {
+    pub fn from_bytes(content_chunk_record_bytes: &[u8; 0x30]) -> Self {
         let content_id = u32::from_be_bytes(content_chunk_record_bytes[..4].try_into().unwrap());
         let content_index =
             u16::from_be_bytes(content_chunk_record_bytes[0x4..0x4 + 2].try_into().unwrap());
@@ -180,16 +186,16 @@ impl CIAContentChunkRecord {
             u64::from_be_bytes(content_chunk_record_bytes[0x8..0x8 + 8].try_into().unwrap());
         let sha256_hash: [u8; 0x20] = content_chunk_record_bytes[0x10..].try_into().unwrap();
 
-        let content_index = CIAContentIndex::try_from(content_index)?;
+        let content_index = CIAContentIndex::from(content_index);
         let content_type = CIAContentType::from_bits_truncate(content_type);
 
-        Ok(CIAContentChunkRecord {
+        CIAContentChunkRecord {
             content_id,
             content_index,
             content_type,
             content_size,
             sha256_hash,
-        })
+        }
     }
 }
 
@@ -199,36 +205,59 @@ impl SMDHIcon {
         header: &[u8; 512],
     ) -> Result<Self, N3DSParsingError> {
         /*
-         * The meta section isn't in a fixed place and is located after a bunch of sections whose
-         * size can vary, therefore it's needed to at the very last fetch the other sizes and
-         * take the padding into account
+         * Per https://www.3dbrew.org/wiki/CIA:
+         * Header fields occupy 0x00..0x20 (standard archive header size is 0x2020 including the
+         * 0x2000-byte Content Index bitmap). Each section is aligned to 64-byte (0x40) blocks.
+         * Optional Meta section (0x3AC0 bytes) stores SMDH Icon Data at offset 0x400.
          */
 
+        const CIA_MIN_HEADER_SIZE: u32 = 0x20;
         const CIA_PADDING_SIZE: u64 = 0x40;
         const CIA_META_SMDH_OFFSET: u64 = 0x400;
 
-        let archive_header_size: u64 = u32::from_le_bytes(header[0x00..0x04].try_into().unwrap()).into();
-        let certificate_chain_size: u64 = u32::from_le_bytes(header[0x08..0x0C].try_into().unwrap()).into();
+        let archive_header_size_raw = u32::from_le_bytes(header[0x00..0x04].try_into().unwrap());
+        if archive_header_size_raw < CIA_MIN_HEADER_SIZE {
+            return Err(CIAParsingError::HeaderInvalidSize(archive_header_size_raw).into());
+        }
+
+        let archive_header_size: u64 = archive_header_size_raw.into();
+        let certificate_chain_size: u64 =
+            u32::from_le_bytes(header[0x08..0x0C].try_into().unwrap()).into();
         let ticket_size: u64 = u32::from_le_bytes(header[0x0C..0x10].try_into().unwrap()).into();
         let tmd_size: u64 = u32::from_le_bytes(header[0x10..0x14].try_into().unwrap()).into();
         let meta_size = u32::from_le_bytes(header[0x14..0x18].try_into().unwrap());
         let meta_size = CIAMetaSize::try_from(meta_size)?;
         let content_size = u64::from_le_bytes(header[0x18..0x20].try_into().unwrap());
 
-        let header_size_with_padding = archive_header_size.next_multiple_of(CIA_PADDING_SIZE);
-        let certificate_chain_size_with_padding =
-            certificate_chain_size.next_multiple_of(CIA_PADDING_SIZE);
-        let ticket_size_with_padding = ticket_size.next_multiple_of(CIA_PADDING_SIZE);
-        let tmd_size_with_padding = tmd_size.next_multiple_of(CIA_PADDING_SIZE);
-        let content_size_with_padding = content_size.next_multiple_of(CIA_PADDING_SIZE);
+        let header_size_with_padding = archive_header_size
+            .checked_next_multiple_of(CIA_PADDING_SIZE)
+            .ok_or(CIAParsingError::OffsetOverflow)?;
+        let certificate_chain_size_with_padding = certificate_chain_size
+            .checked_next_multiple_of(CIA_PADDING_SIZE)
+            .ok_or(CIAParsingError::OffsetOverflow)?;
+        let ticket_size_with_padding = ticket_size
+            .checked_next_multiple_of(CIA_PADDING_SIZE)
+            .ok_or(CIAParsingError::OffsetOverflow)?;
+        let tmd_size_with_padding = tmd_size
+            .checked_next_multiple_of(CIA_PADDING_SIZE)
+            .ok_or(CIAParsingError::OffsetOverflow)?;
+        let content_size_with_padding = content_size
+            .checked_next_multiple_of(CIA_PADDING_SIZE)
+            .ok_or(CIAParsingError::OffsetOverflow)?;
 
-        let offset_tmd: u64 =
-            header_size_with_padding + certificate_chain_size_with_padding + ticket_size_with_padding;
-        let offset_content: u64 = offset_tmd + tmd_size_with_padding;
+        let offset_tmd = header_size_with_padding
+            .checked_add(certificate_chain_size_with_padding)
+            .and_then(|v| v.checked_add(ticket_size_with_padding))
+            .ok_or(CIAParsingError::OffsetOverflow)?;
+        let offset_content = offset_tmd
+            .checked_add(tmd_size_with_padding)
+            .ok_or(CIAParsingError::OffsetOverflow)?;
 
         if meta_size == CIAMetaSize::Present {
-            let offset_meta_smdh: u64 =
-                offset_content + content_size_with_padding + CIA_META_SMDH_OFFSET;
+            let offset_meta_smdh = offset_content
+                .checked_add(content_size_with_padding)
+                .and_then(|v| v.checked_add(CIA_META_SMDH_OFFSET))
+                .ok_or(CIAParsingError::OffsetOverflow)?;
 
             f.seek(SeekFrom::Start(offset_meta_smdh))?;
             return Self::from_smdh(f);
@@ -254,7 +283,9 @@ impl SMDHIcon {
                 cxi_content = Some(item);
                 break;
             }
-            cxi_offset += item.content_size;
+            cxi_offset = cxi_offset
+                .checked_add(item.content_size)
+                .ok_or(CIAParsingError::OffsetOverflow)?;
         }
 
         let Some(cxi_content) = cxi_content else {

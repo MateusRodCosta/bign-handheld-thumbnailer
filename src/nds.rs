@@ -32,6 +32,10 @@ pub fn extract_nds_banner<T: Read + Seek>(
             .unwrap(),
     );
 
+    if banner_offset == 0 {
+        return Err(NDSParsingError::NoBanner);
+    }
+
     f.seek(SeekFrom::Start(banner_offset.into()))?;
     let mut banner_bytes = [0u8; NDS_BANNER_SIZE];
     f.read_exact(&mut banner_bytes)?;
