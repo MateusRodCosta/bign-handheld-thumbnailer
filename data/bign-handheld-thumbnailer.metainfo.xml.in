@@ -6,8 +6,19 @@
   <extends>org.mate.Caja</extends>
   <extends>org.xfce.Thunar</extends>
 
-  <name>Thumbnailer for Nintendo handheld game consoles</name>
-  <summary>Thumbnailer for Nintendo handheld game consoles (DS and 3DS) roms and homebrew</summary>
+  <name>Nintendo Handheld Thumbnailer</name>
+  <summary>Thumbnailer for Nintendo DS and 3DS ROMs and homebrew</summary>
+
+  <description>
+    <p>
+      Generates game icon thumbnails for Nintendo DS and Nintendo 3DS ROMs and homebrew in Freedesktop-compliant file managers.
+    </p>
+    <p>Supported formats:</p>
+    <ul>
+      <li>Nintendo DS ROMs and homebrew (.nds, .srl, .dsi)</li>
+      <li>Nintendo 3DS installers, homebrew, metadata, and decrypted dumps (.cia, .smdh, .3dsx, .cxi, .cfa, .app, .cci, .3ds)</li>
+    </ul>
+  </description>
 
   <screenshots>
     <screenshot type="default">
@@ -18,16 +29,28 @@
 
   <url type="homepage">https://github.com/MateusRodCosta/bign-handheld-thumbnailer</url>
   <url type="bugtracker">https://github.com/MateusRodCosta/bign-handheld-thumbnailer/issues</url>
-  <metadata_license>CC0-1.0</metadata_license>
+  <url type="vcs-browser">https://github.com/MateusRodCosta/bign-handheld-thumbnailer</url>
 
+  <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-2.0-or-later</project_license>
+
   <developer id="dev.mateusrodcosta">
     <name>Mateus Rodrigues Costa (MateusRodCosta)</name>
   </developer>
 
   <provides>
     <binary>bign-handheld-thumbnailer</binary>
+    <mediatype>application/x-nintendo-ds-rom</mediatype>
+    <mediatype>application/vnd.nintendo.nitro.rom</mediatype>
+    <mediatype>application/x-ctr-cia</mediatype>
+    <mediatype>application/x-ctr-smdh</mediatype>
+    <mediatype>application/x-ctr-3dsx</mediatype>
+    <mediatype>application/x-nintendo-3ds-executable</mediatype>
+    <mediatype>application/x-ctr-cxi</mediatype>
+    <mediatype>application/x-ctr-cci</mediatype>
+    <mediatype>application/x-nintendo-3ds-rom</mediatype>
   </provides>
+
   <releases>
     <release version="1.2.1" date="2026-05-16" />
     <release version="1.2.0" date="2025-10-19" />
