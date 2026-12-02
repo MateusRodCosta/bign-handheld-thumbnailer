@@ -54,7 +54,7 @@ impl TryFrom<Arguments> for ThumbnailerFileParams {
         let use_small_icon = args.contains("--small");
         let size: Option<u32> = args.opt_value_from_str(["-s", "--size"])?;
         if let Some(s) = size
-            && s > MAX_THUMBNAIL_SIZE
+            && (s == 0 || s > MAX_THUMBNAIL_SIZE)
         {
             return Err(ThumbnailerError::InvalidThumbnailSize {
                 size: s,

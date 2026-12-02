@@ -5,6 +5,7 @@ mod nds;
 mod utils;
 
 use std::fs::File;
+use std::hint::black_box;
 use std::io::{ErrorKind, Read};
 use std::path::Path;
 use std::process::ExitCode;
@@ -41,7 +42,7 @@ impl IconImage {
         };
 
         let width = self.width(); // Icons are always square (24x24, 32x32, or 48x48)
-        if size == width || size == 0 {
+        if size == width {
             return self;
         }
 
@@ -104,9 +105,9 @@ fn show_help() -> Result<(), ThumbnailerError> {
          Options:\n  \
            -i, --input <FILE>   Input ROM or homebrew file\n  \
            -o, --output <FILE>  Output PNG file\n  \
-           -s, --size <SIZE>    Target square thumbnail size in pixels (max {MAX_THUMBNAIL_SIZE})\n  \
+           -s, --size <SIZE>    Target square thumbnail size in pixels (1-{MAX_THUMBNAIL_SIZE})\n  \
                --small          Extract the 24x24 small icon instead of 48x48 (3DS only)\n  \
-           -n, --dry-run        Dry run (extract icon without saving)\n  \
+           -n, --dry-run        Dry run (extract icon without resizing or saving)\n  \
            -h, --help           Show this help message\n  \
            -V, --version        Show version information"
     );
@@ -166,8 +167,9 @@ fn generate_thumbnail(file_params: ThumbnailerFileParams) -> Result<(), Thumbnai
         }
     };
 
-    // Whether to skip saving file
+    // Whether to skip resizing and saving file
     if file_params.is_dry_run {
+        black_box(&img);
         return Ok(());
     }
     let Some(output) = file_params.output_file.as_deref() else {

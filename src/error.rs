@@ -9,7 +9,7 @@ pub enum ThumbnailerError {
     ArgumentParsingError(#[from] pico_args::Error),
     #[error("Unexpected arguments: {0}")]
     UnexpectedArguments(String),
-    #[error("Requested thumbnail size {size} exceeds maximum supported size of {max}.")]
+    #[error("Requested thumbnail size {size} must be between 1 and {max}.")]
     InvalidThumbnailSize { size: u32, max: u32 },
     #[error("Failed to detect rom format. Check if it's a supported Nintendo DS or 3DS file.")]
     RomFormatDetectionFailure,
