@@ -1,7 +1,8 @@
 project('bign-handheld-thumbnailer', 'rust',
   version: '1.2.1',
   license: 'GPL-2.0-or-later',
-  meson_version: '>= 0.64.0')
+  meson_version: '>= 0.64.0',
+  default_options: ['buildtype=release'])
 
 addon_id = 'dev.mateusrodcosta.bign_handheld_thumbnailer'
 
@@ -17,7 +18,7 @@ cargo_opt  = [ '--manifest-path', meson.project_source_root() / 'Cargo.toml' ]
 cargo_opt += [ '--target-dir', meson.project_build_root()  / 'src' ]
 cargo_env  = [ 'CARGO_HOME=' + meson.project_build_root()  / 'cargo-home' ]
 
-if get_option('buildtype') == 'release'
+if get_option('buildtype') != 'debug'
   cargo_opt += [ '--release' ]
   rust_target = 'release'
 else
