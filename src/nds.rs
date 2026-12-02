@@ -58,7 +58,17 @@ pub fn extract_nds_banner<T: Read + Seek>(
 
 fn extract_palette_colors(palette_raw: &[u8; 0x20]) -> [PaletteColor; 16] {
     // Per GBATEK (#dscartridgeicontitle): 16x BGR555 colors; index 0 is transparent and ignored.
-    let mut palette_colors: [PaletteColor; 16] = std::array::from_fn(|i| {
+    // Zero RGB on index 0 as well so placeholder palette[0] colors cannot bleed during resizing.
+    std::array::from_fn(|i| {
+        if i == 0 {
+            return PaletteColor {
+                r: 0x00,
+                g: 0x00,
+                b: 0x00,
+                a: 0x00,
+            };
+        }
+
         let bytes = [palette_raw[i * 2], palette_raw[i * 2 + 1]];
         let rgb = Rgb888::from(Bgr555::from(bytes));
         PaletteColor {
@@ -67,9 +77,7 @@ fn extract_palette_colors(palette_raw: &[u8; 0x20]) -> [PaletteColor; 16] {
             b: rgb.b,
             a: 0xFF,
         }
-    });
-    palette_colors[0].a = 0x00;
-    palette_colors
+    })
 }
 
 fn generate_nds_icon(logo_data: &[u8; 0x200], palette: &[PaletteColor; 16]) -> RgbaImage {
