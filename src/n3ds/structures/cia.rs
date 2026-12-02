@@ -183,10 +183,12 @@ impl CIAContentType {
 
 #[derive(Debug)]
 pub struct CIAContentChunkRecord {
+    #[expect(dead_code)]
     pub content_id: u32,
     pub content_index: CIAContentIndex,
     pub content_type: CIAContentType,
     pub content_size: u64,
+    #[expect(dead_code)]
     pub sha256_hash: [u8; 0x20],
 }
 

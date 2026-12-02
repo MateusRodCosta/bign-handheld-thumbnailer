@@ -77,10 +77,12 @@ bitflags! {
 }
 
 impl NCCHContentTypeFlags {
+    #[expect(dead_code)]
     pub fn is_cfa(&self) -> bool {
         self.contains(Self::DATA) && !self.contains(Self::EXECUTABLE)
     }
 
+    #[expect(dead_code)]
     pub fn is_cxi(&self) -> bool {
         self.contains(Self::EXECUTABLE)
     }

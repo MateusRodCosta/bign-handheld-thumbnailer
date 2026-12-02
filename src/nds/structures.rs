@@ -12,6 +12,7 @@ pub struct PaletteColor {
 
 #[derive(Debug)]
 pub struct NDSBannerDetails {
+    #[expect(dead_code)]
     pub icon_version: NDSIconVersion,
     pub icon: ImageBuffer<Rgba<u8>, Vec<u8>>,
 }
