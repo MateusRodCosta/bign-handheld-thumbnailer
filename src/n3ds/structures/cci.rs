@@ -35,6 +35,7 @@ impl SMDHIcon {
         const CCI_HEADER_PARTITION_TABLE_OFFSET: usize = 0x120;
         const CCI_HEADER_MEDIA_UNIT_SIZE_SHIFT_OFFSET: usize = 0x18E;
         const CCI_MAGIC_STR: &str = "NCSD";
+        const MIN_NCSD_HEADER_SIZE: u64 = 512;
 
         let cci_magic: [u8; 4] = header[CCI_HEADER_MAGIC_OFFSET..CCI_HEADER_MAGIC_OFFSET + 4]
             .try_into()
@@ -61,11 +62,15 @@ impl SMDHIcon {
         )
         .ok_or(CXIParsingError::InvalidMediaUnitSize(unit_shift))?;
 
-        if first_partition.offset == 0 || first_partition.length == 0 {
+        // Partition 0 must start after the NCSD header and hold at least an NCCH + ExeFS header + SMDH.
+        let min_partition_len = 0x400 + icon_size.required_smdh_size();
+        if first_partition.offset < MIN_NCSD_HEADER_SIZE
+            || first_partition.length < min_partition_len
+        {
             return Err(CXIParsingError::NoCXIContent.into());
         }
 
         f.seek(SeekFrom::Start(first_partition.offset))?;
-        Self::from_cxi(f, icon_size)
+        Self::from_cxi(f, Some(first_partition.length), icon_size)
     }
 }

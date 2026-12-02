@@ -62,6 +62,17 @@ impl SMDHIconSize {
             Self::Large => SMDH_LARGE_ICON_OFFSET,
         }
     }
+
+    const fn byte_size(self) -> usize {
+        match self {
+            Self::Small => SMDH_SMALL_ICON_BYTE_SIZE,
+            Self::Large => SMDH_LARGE_ICON_BYTE_SIZE,
+        }
+    }
+
+    pub(super) const fn required_smdh_size(self) -> u64 {
+        self.smdh_offset() + (self.byte_size() as u64)
+    }
 }
 
 #[derive(Debug)]
@@ -198,8 +209,16 @@ impl SMDHIcon {
                 .unwrap(),
         );
 
-        if smdh_offset == 0 || smdh_size == 0 {
+        if smdh_offset == 0 || smdh_size == 0 || u64::from(smdh_offset) < u64::from(header_size) {
             return Err(N3DSParsingError::N3DSXNoSMDH);
+        }
+
+        let required_size = icon_size.required_smdh_size();
+        if u64::from(smdh_size) < required_size {
+            return Err(N3DSParsingError::SMDHTooSmall {
+                found: u64::from(smdh_size),
+                required: required_size,
+            });
         }
 
         f.seek(SeekFrom::Start(smdh_offset.into()))?;

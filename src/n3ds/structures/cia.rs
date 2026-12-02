@@ -133,7 +133,7 @@ impl CIATitleMetadata {
 /// Per https://www.3dbrew.org/wiki/Title_metadata#Content_Index:
 /// 0 = Main Content, 1 = Home Menu Manual, 2 = DLP Child Container.
 /// DLC titles may use arbitrary higher indices.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CIAContentIndex {
     MainContent,
     HomeMenuManual,
@@ -148,6 +148,17 @@ impl From<u16> for CIAContentIndex {
             1 => CIAContentIndex::HomeMenuManual,
             2 => CIAContentIndex::DlpChildContainer,
             other => CIAContentIndex::Other(other),
+        }
+    }
+}
+
+impl CIAContentIndex {
+    pub const fn as_u16(self) -> u16 {
+        match self {
+            Self::MainContent => 0,
+            Self::HomeMenuManual => 1,
+            Self::DlpChildContainer => 2,
+            Self::Other(index) => index,
         }
     }
 }
@@ -203,6 +214,41 @@ impl CIAContentChunkRecord {
     }
 }
 
+/// Checks whether `content_index` is marked present in the CIA header's Content Index bitmap.
+///
+/// Per https://www.3dbrew.org/wiki/CIA#CIA_Header:
+/// Offset 0x20..archive_header_size (typically 0x2020) stores a big-endian bit-array where
+/// index `i` maps to byte `0x20 + (i >> 3)` and bit mask `0x80 >> (i & 7)`.
+fn is_content_present_in_cia<T: Read + Seek>(
+    f: &mut T,
+    header: &[u8; 512],
+    archive_header_size: u64,
+    content_index: u16,
+) -> Result<bool, std::io::Error> {
+    const CIA_CONTENT_INDEX_BITMAP_OFFSET: u64 = 0x20;
+
+    if archive_header_size <= CIA_CONTENT_INDEX_BITMAP_OFFSET {
+        return Ok(true);
+    }
+
+    let bitmap_byte_offset = CIA_CONTENT_INDEX_BITMAP_OFFSET + u64::from(content_index >> 3);
+    if bitmap_byte_offset >= archive_header_size {
+        return Ok(false);
+    }
+
+    let mask = 0x80u8 >> (content_index & 7);
+    if let Ok(header_idx) = usize::try_from(bitmap_byte_offset)
+        && header_idx < header.len()
+    {
+        return Ok((header[header_idx] & mask) != 0);
+    }
+
+    let mut byte = [0u8; 1];
+    f.seek(SeekFrom::Start(bitmap_byte_offset))?;
+    f.read_exact(&mut byte)?;
+    Ok((byte[0] & mask) != 0)
+}
+
 impl SMDHIcon {
     pub fn from_cia<T: Read + Seek>(
         f: &mut T,
@@ -230,8 +276,7 @@ impl SMDHIcon {
             u32::from_le_bytes(header[0x08..0x0C].try_into().unwrap()).into();
         let ticket_size: u64 = u32::from_le_bytes(header[0x0C..0x10].try_into().unwrap()).into();
         let tmd_size: u64 = u32::from_le_bytes(header[0x10..0x14].try_into().unwrap()).into();
-        let meta_size = u32::from_le_bytes(header[0x14..0x18].try_into().unwrap());
-        let meta_size = CIAMetaSize::try_from(meta_size)?;
+        let meta_size_raw = u32::from_le_bytes(header[0x14..0x18].try_into().unwrap());
         let content_size = u64::from_le_bytes(header[0x18..0x20].try_into().unwrap());
 
         let header_size_with_padding = archive_header_size
@@ -258,37 +303,82 @@ impl SMDHIcon {
             .checked_add(tmd_size_with_padding)
             .ok_or(CIAParsingError::OffsetOverflow)?;
 
-        if meta_size == CIAMetaSize::Present {
-            let offset_meta_smdh = offset_content
-                .checked_add(content_size_with_padding)
-                .and_then(|v| v.checked_add(CIA_META_SMDH_OFFSET))
-                .ok_or(CIAParsingError::OffsetOverflow)?;
+        match CIAMetaSize::try_from(meta_size_raw) {
+            Ok(CIAMetaSize::Present) => {
+                let offset_meta_smdh = offset_content
+                    .checked_add(content_size_with_padding)
+                    .and_then(|v| v.checked_add(CIA_META_SMDH_OFFSET))
+                    .ok_or(CIAParsingError::OffsetOverflow)?;
 
-            f.seek(SeekFrom::Start(offset_meta_smdh))?;
-            return Self::from_smdh(f, icon_size);
+                match f
+                    .seek(SeekFrom::Start(offset_meta_smdh))
+                    .map_err(N3DSParsingError::from)
+                    .and_then(|_| Self::from_smdh(f, icon_size))
+                {
+                    Ok(icon) => return Ok(icon),
+                    Err(err) => {
+                        eprintln!(
+                            "Failed to read SMDH from CIA Meta section ({err}), attempting CIA's CXI.."
+                        );
+                    }
+                }
+            }
+            Ok(_) => {
+                eprintln!("CIA Meta section not present, attempting CIA's CXI..");
+            }
+            Err(err) => {
+                eprintln!("{err}, attempting CIA's CXI..");
+            }
         }
-        eprintln!("CIA Meta section not present, attempting CIA's CXI..");
+
+        if tmd_size == 0 || content_size == 0 {
+            return Err(CIAParsingError::NoIconAvailable(CXIParsingError::NoCXIContent).into());
+        }
 
         f.seek(SeekFrom::Start(offset_tmd))?;
-        Self::from_cia_tmd(f, offset_content, icon_size).inspect_err(|_| {
+        Self::from_cia_tmd(
+            f,
+            header,
+            archive_header_size,
+            offset_content,
+            content_size,
+            icon_size,
+        )
+        .inspect_err(|_| {
             eprintln!("Failed to parse SMDH from CIA's CXI");
         })
     }
 
     pub fn from_cia_tmd<T: Read + Seek>(
         f: &mut T,
+        header: &[u8; 512],
+        archive_header_size: u64,
         content_offset: u64,
+        total_content_size: u64,
         icon_size: SMDHIconSize,
     ) -> Result<Self, N3DSParsingError> {
         let title_metadata = CIATitleMetadata::from_file(f)?;
+        let content_end = content_offset
+            .checked_add(total_content_size)
+            .ok_or(CIAParsingError::OffsetOverflow)?;
 
         let mut cxi_offset = content_offset;
         let mut cxi_content = None;
         for item in title_metadata.content_chunk_records() {
+            if !is_content_present_in_cia(
+                f,
+                header,
+                archive_header_size,
+                item.content_index.as_u16(),
+            )? {
+                continue;
+            }
+
             if item.content_index == CIAContentIndex::MainContent {
                 cxi_content = Some(item);
                 break;
             }
+
             cxi_offset = cxi_offset
                 .checked_add(item.content_size)
                 .ok_or(CIAParsingError::OffsetOverflow)?;
@@ -302,7 +392,14 @@ impl SMDHIcon {
             return Err(CIAParsingError::NoIconAvailable(CXIParsingError::FileEncrypted).into());
         }
 
+        let cxi_end = cxi_offset
+            .checked_add(cxi_content.content_size)
+            .ok_or(CIAParsingError::OffsetOverflow)?;
+        if cxi_end > content_end {
+            return Err(CIAParsingError::NoIconAvailable(CXIParsingError::NoCXIContent).into());
+        }
+
         f.seek(SeekFrom::Start(cxi_offset))?;
-        Self::from_cxi(f, icon_size)
+        Self::from_cxi(f, Some(cxi_content.content_size), icon_size)
     }
 }

@@ -8,6 +8,8 @@ pub enum N3DSParsingError {
     N3DSXParsingError3DSXNoExtendedHeader(u16),
     #[error("3DSX extended header does not contain an SMDH section.")]
     N3DSXNoSMDH,
+    #[error("SMDH section is too small ({found:#X} bytes, need at least {required:#X} bytes).")]
+    SMDHTooSmall { found: u64, required: u64 },
     #[error(transparent)]
     CXIParsingError(#[from] CXIParsingError),
     #[error(transparent)]
@@ -34,7 +36,9 @@ pub enum CIAParsingError {
 pub enum CXIParsingError {
     #[error("No CXI found.")]
     NoCXIContent,
-    #[error("CXI file (usually internal to a CCI or CIA) is encrypted, consider using decrypted files instead.")]
+    #[error(
+        "CXI file (usually internal to a CCI or CIA) is encrypted, consider using decrypted files instead."
+    )]
     FileEncrypted,
     #[error("Invalid NCCH media unit size shift. Found: {0:#X}")]
     InvalidMediaUnitSize(u8),
