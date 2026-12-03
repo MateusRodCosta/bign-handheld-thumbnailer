@@ -1,5 +1,5 @@
 project('bign-handheld-thumbnailer', 'rust',
-  version: '1.2.1',
+  version: '2.0.0',
   license: 'GPL-2.0-or-later',
   meson_version: '>= 0.64.0',
   default_options: ['buildtype=release'])
