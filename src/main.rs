@@ -65,7 +65,8 @@ fn generate_thumbnail(file_params: ThumbnailerFileParams) -> Result<(), Thumbnai
     let mime_type = get_mime_type(path)?;
     let mut input = File::open(path)?;
 
-    const MIME_TYPE_NDS: &str = "application/x-nintendo-ds-rom";
+    const MIME_TYPE_NDS: &str = "application/vnd.nintendo.nitro.rom";
+    const MIME_TYPE_NDS_GENERIC: &str = "application/x-nintendo-ds-rom";
     const MIME_TYPE_N3DS_CIA: &str = "application/x-ctr-cia";
     const MIME_TYPE_N3DS_SMDH: &str = "application/x-ctr-smdh";
     const MIME_TYPE_N3DS_3DSX: &str = "application/x-ctr-3dsx";
@@ -75,7 +76,7 @@ fn generate_thumbnail(file_params: ThumbnailerFileParams) -> Result<(), Thumbnai
     const MIME_TYPE_N3DS_CCI_GENERIC: &str = "application/x-nintendo-3ds-rom";
 
     let img = match &mime_type[..] {
-        MIME_TYPE_NDS => extract_nds_banner(&mut input)?.icon,
+        MIME_TYPE_NDS | MIME_TYPE_NDS_GENERIC => extract_nds_banner(&mut input)?.icon,
         MIME_TYPE_N3DS_CIA => SMDHIcon::from_cia(&mut input)?.large_icon,
         MIME_TYPE_N3DS_SMDH => SMDHIcon::from_smdh(&mut input)?.large_icon,
         MIME_TYPE_N3DS_3DSX | MIME_TYPE_N3DS_3DSX_GENERIC => {
