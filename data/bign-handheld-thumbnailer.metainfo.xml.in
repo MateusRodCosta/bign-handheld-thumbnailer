@@ -23,7 +23,7 @@
   <screenshots>
     <screenshot type="default">
       <caption>bign-handheld-thumbnailer preview</caption>
-      <image type="source" width="639" height="693">https://raw.githubusercontent.com/MateusRodCosta/bign-handheld-thumbnailer/refs/heads/main/img/bign-handheld-thumbnailer-preview.png</image>
+      <image type="source" width="768" height="672">https://raw.githubusercontent.com/MateusRodCosta/bign-handheld-thumbnailer/refs/heads/main/img/bign-handheld-thumbnailer-preview.png</image>
     </screenshot>
   </screenshots>
 
